@@ -78,6 +78,43 @@ void main() {
       expect(items.last.result, contains('README.md'));
     });
 
+    test('action thoughts stay visible as assistant messages', () {
+      final items = provider.debugMapEvents([
+        _event({
+          'id': 'action-thought',
+          'kind': 'ActionEvent',
+          'source': 'agent',
+          'tool_call_id': 'call-thought',
+          'thought': [
+            {'type': 'text', 'text': 'Let me check the project layout first.'},
+          ],
+          'reasoning_content': 'The user wants the source tree.',
+          'tool_name': 'terminal',
+          'action': {'kind': 'ExecuteBashAction', 'command': 'find lib'},
+        }),
+        _event({
+          'id': 'obs-thought',
+          'kind': 'ObservationEvent',
+          'source': 'environment',
+          'action_id': 'action-thought',
+          'tool_call_id': 'call-thought',
+          'observation': {
+            'content': [
+              {'type': 'text', 'text': 'lib/features'},
+            ],
+          },
+        }),
+      ]);
+
+      expect(items.map((item) => item.kind), [
+        HandoffItemKind.assistant,
+        HandoffItemKind.thinking,
+        HandoffItemKind.action,
+      ]);
+      expect(items.first.text, 'Let me check the project layout first.');
+      expect(items[1].text, 'The user wants the source tree.');
+    });
+
     test('finish actions render the final answer outside the tool list', () {
       final items = provider.debugMapEvents([
         _event({

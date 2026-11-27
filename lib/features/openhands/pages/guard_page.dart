@@ -6,6 +6,7 @@ import '../../../icons/broken_icons.dart';
 import '../../../theme/app_font_weights.dart';
 import '../models/openhands_models.dart';
 import '../providers/openhands_provider.dart';
+import '../widgets/handoff_shimmer.dart';
 
 /// Configuration and health check for the self-hosted OpenHands Guard.
 class OpenHandsGuardPage extends StatefulWidget {
@@ -141,12 +142,13 @@ class _OpenHandsGuardPageState extends State<OpenHandsGuardPage> {
                 child: FilledButton.icon(
                   onPressed: provider.guardTesting ? null : () => _save(test: true),
                   icon: provider.guardTesting
-                      ? SizedBox(
+                      ? HandoffShimmerBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: scheme.onPrimary,
+                          radius: 8,
+                          baseColor: scheme.onPrimary.withValues(alpha: 0.25),
+                          highlightColor: scheme.onPrimary.withValues(
+                            alpha: 0.7,
                           ),
                         )
                       : const Icon(Broken.flash, size: 17),

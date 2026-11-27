@@ -7,6 +7,8 @@ import '../../../theme/app_font_weights.dart';
 import '../models/openhands_models.dart';
 import '../providers/openhands_provider.dart';
 import 'handoff_logo.dart';
+import 'handoff_shimmer.dart';
+import 'handoff_status.dart';
 
 /// Left navigation: account, conversations, Guard and settings.
 class HandoffDrawer extends StatelessWidget {
@@ -82,13 +84,12 @@ class HandoffDrawer extends StatelessWidget {
               child: FilledButton.icon(
                 onPressed: provider.creating ? null : onNewConversation,
                 icon: provider.creating
-                    ? SizedBox(
+                    ? HandoffShimmerBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: scheme.onPrimary,
-                        ),
+                        radius: 8,
+                        baseColor: scheme.onPrimary.withValues(alpha: 0.25),
+                        highlightColor: scheme.onPrimary.withValues(alpha: 0.7),
                       )
                     : const Icon(Broken.add, size: 18),
                 label: Text(provider.creating ? 'Starting…' : 'New conversation'),
@@ -100,6 +101,12 @@ class HandoffDrawer extends StatelessWidget {
                 ),
               ),
             ),
+            if (provider.historySyncRunning ||
+                provider.historySyncError != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: _HistorySyncBanner(provider: provider),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
               child: Row(
@@ -149,6 +156,97 @@ class HandoffDrawer extends StatelessWidget {
   }
 }
 
+class _HistorySyncBanner extends StatelessWidget {
+  const _HistorySyncBanner({required this.provider});
+
+  final OpenHandsProvider provider;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final total = provider.historySyncTotal;
+    final percent = (provider.historySyncProgress * 100).round();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.32),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.3),
+        ),
+      ),
+      child: Row(
+        children: [
+          if (total > 0)
+            SizedBox(
+              width: 34,
+              height: 34,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  CircularProgressIndicator(
+                    value: provider.historySyncProgress,
+                    strokeWidth: 3,
+                    backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
+                    color: scheme.primary,
+                  ),
+                  Text(
+                    '$percent%',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: AppFontWeights.semibold,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            const HandoffShimmerBox(width: 34, height: 34, radius: 17),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  provider.historySyncError != null
+                      ? 'History sync paused'
+                      : 'Syncing histories',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: AppFontWeights.semibold,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  provider.historySyncError ??
+                      '$percent% · ${provider.historySyncCompleted}/$total conversations',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (provider.historySyncError != null)
+            IconButton(
+              tooltip: 'Retry sync',
+              visualDensity: VisualDensity.compact,
+              onPressed: provider.historySyncRunning
+                  ? null
+                  : () => provider.syncAllHistories(),
+              icon: const Icon(Broken.refresh, size: 17),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ConversationList extends StatelessWidget {
   const _ConversationList({required this.provider, required this.onSelect});
 
@@ -172,7 +270,7 @@ class _ConversationList extends StatelessWidget {
 
     if (visible.isEmpty && archived.isEmpty && provider.folders.isEmpty) {
       if (provider.conversationsLoading) {
-        return const Center(child: CircularProgressIndicator());
+        return const HandoffConversationSkeleton();
       }
       if (provider.conversationsError != null) {
         return Padding(
@@ -686,40 +784,29 @@ class _StatusDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = _statusColor(scheme);
+    final status = handoffStatusFor(
+      conversation,
+      idleColor: scheme.onSurfaceVariant.withValues(alpha: 0.45),
+    );
     return Tooltip(
-      message: _statusLabel(),
+      message: status.label,
       child: Container(
         width: 8,
         height: 8,
         decoration: BoxDecoration(
-          color: color,
+          color: status.color,
           shape: BoxShape.circle,
           boxShadow: conversation.isRunning || conversation.isStarting
-              ? [BoxShadow(color: color.withValues(alpha: 0.45), blurRadius: 6)]
+              ? [
+                  BoxShadow(
+                    color: status.color.withValues(alpha: 0.45),
+                    blurRadius: 6,
+                  ),
+                ]
               : null,
         ),
       ),
     );
-  }
-
-  Color _statusColor(ColorScheme scheme) {
-    if (conversation.hasError) return const Color(0xFFEF4444);
-    if (conversation.isRunning) return const Color(0xFF22C55E);
-    if (conversation.isStarting || conversation.isPaused) {
-      return const Color(0xFFF59E0B);
-    }
-    if (conversation.isFinished) return const Color(0xFF22C55E);
-    return scheme.onSurfaceVariant.withValues(alpha: 0.45);
-  }
-
-  String _statusLabel() {
-    if (conversation.hasError) return 'Error';
-    if (conversation.isRunning) return 'Running';
-    if (conversation.isStarting) return 'Starting';
-    if (conversation.isPaused) return 'Paused';
-    if (conversation.isFinished) return 'Finished';
-    return 'Idle';
   }
 }
 

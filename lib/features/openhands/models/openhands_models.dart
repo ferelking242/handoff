@@ -320,20 +320,12 @@ String reasoningToText(Map<String, dynamic>? payload) {
     if (text.isNotEmpty) return text.trim();
   }
 
-  final thought = payload['thought'];
-  if (thought is List) {
-    final text = contentToText(thought);
-    if (text.trim().isNotEmpty) return _stripThinkPrefix(text.trim());
-  } else if (thought is String) {
-    final text = _stripThinkPrefix(thought.trim());
-    if (text.isNotEmpty) return text;
-  }
   return '';
 }
 
 /// OpenHands stores a ThinkAction's payload both as `think: {...}` in the
 /// event thought and as clean text in the action itself.
-String _stripThinkPrefix(String text) {
+String stripThinkPrefix(String text) {
   if (!text.startsWith('think:')) return text;
   final body = text.substring('think:'.length).trim();
   try {

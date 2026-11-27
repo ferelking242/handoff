@@ -10,6 +10,7 @@ import '../providers/openhands_provider.dart';
 import '../widgets/handoff_logo.dart';
 import '../widgets/handoff_sheets.dart';
 import 'guard_page.dart';
+import 'help_page.dart';
 
 class OpenHandsSettingsPage extends StatelessWidget {
   const OpenHandsSettingsPage({super.key});
@@ -155,6 +156,24 @@ class OpenHandsSettingsPage extends StatelessWidget {
           const _SectionLabel('ABOUT'),
           _SectionCard(
             children: [
+              _Tile(
+                icon: Broken.info_circle,
+                title: 'Help & status colours',
+                subtitle: 'What green, blue, amber, red and grey mean',
+                trailing: Icon(
+                  Broken.arrow_right_2,
+                  size: 17,
+                  color: scheme.onSurfaceVariant,
+                ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const OpenHandsHelpPage(),
+                    ),
+                  );
+                },
+              ),
+              _divider(context),
               _Tile(
                 icon: Broken.information,
                 title: 'Handoff',

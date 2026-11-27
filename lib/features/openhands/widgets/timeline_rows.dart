@@ -4,11 +4,17 @@ import '../../../icons/broken_icons.dart';
 import '../../../shared/widgets/thinking_sheen.dart';
 import '../../../theme/app_font_weights.dart';
 import '../models/openhands_models.dart';
+import 'handoff_shimmer.dart';
 
 class OpenHandsThinkingRow extends StatefulWidget {
-  const OpenHandsThinkingRow({super.key, required this.item});
+  const OpenHandsThinkingRow({
+    super.key,
+    required this.item,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+  });
 
   final HandoffTimelineItem item;
+  final EdgeInsets padding;
 
   @override
   State<OpenHandsThinkingRow> createState() => _OpenHandsThinkingRowState();
@@ -36,7 +42,7 @@ class _OpenHandsThinkingRowState extends State<OpenHandsThinkingRow> {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: widget.padding,
         child: Material(
           color: scheme.primaryContainer.withValues(alpha: 0.2),
           borderRadius: BorderRadius.circular(14),
@@ -125,9 +131,14 @@ class _OpenHandsThinkingRowState extends State<OpenHandsThinkingRow> {
 }
 
 class OpenHandsToolRow extends StatefulWidget {
-  const OpenHandsToolRow({super.key, required this.item});
+  const OpenHandsToolRow({
+    super.key,
+    required this.item,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+  });
 
   final HandoffTimelineItem item;
+  final EdgeInsets padding;
 
   @override
   State<OpenHandsToolRow> createState() => _OpenHandsToolRowState();
@@ -165,7 +176,7 @@ class _OpenHandsToolRowState extends State<OpenHandsToolRow> {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: widget.padding,
         child: Material(
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
           borderRadius: BorderRadius.circular(14),
@@ -196,13 +207,12 @@ class _OpenHandsToolRowState extends State<OpenHandsToolRow> {
                         ),
                       ),
                       if (item.running)
-                        SizedBox(
+                        HandoffShimmerBox(
                           width: 12,
                           height: 12,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.8,
-                            color: statusColor,
-                          ),
+                          radius: 6,
+                          baseColor: statusColor.withValues(alpha: 0.25),
+                          highlightColor: statusColor,
                         )
                       else
                         Icon(
@@ -493,6 +503,149 @@ class _DetailLabel extends StatelessWidget {
         letterSpacing: 1.1,
         fontWeight: AppFontWeights.semibold,
         color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
+}
+
+class OpenHandsWorkedGroup extends StatefulWidget {
+  const OpenHandsWorkedGroup({super.key, required this.items});
+
+  final List<HandoffTimelineItem> items;
+
+  @override
+  State<OpenHandsWorkedGroup> createState() => _OpenHandsWorkedGroupState();
+}
+
+class _OpenHandsWorkedGroupState extends State<OpenHandsWorkedGroup> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tools = widget.items.where((item) => item.isTool).toList();
+    final running = widget.items.any((item) => item.running);
+    final names = <String>{
+      for (final item in tools)
+        if ((item.toolName ?? item.title ?? '').trim().isNotEmpty)
+          (item.toolName ?? item.title!).trim(),
+    }.take(3).join(' · ');
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, 5 * (1 - value)),
+          child: child,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Material(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.28),
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              InkWell(
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+                  child: Row(
+                    children: [
+                      Icon(
+                        running ? Broken.refresh : Broken.command_square,
+                        size: 15,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            running
+                                ? ThinkingSheen(
+                                    child: Text(
+                                      'Working…',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: AppFontWeights.semibold,
+                                        color: scheme.onSurface,
+                                      ),
+                                    ),
+                                  )
+                                : Text(
+                                    'Worked · ${widget.items.length} steps',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: AppFontWeights.semibold,
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                            if (names.isNotEmpty)
+                              Text(
+                                names,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      AnimatedRotation(
+                        turns: _expanded ? 0.5 : 0,
+                        duration: const Duration(milliseconds: 180),
+                        child: Icon(
+                          Broken.arrow_down_1,
+                          size: 14,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: _expanded
+                    ? Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Column(
+                          children: [
+                            for (final item in widget.items)
+                              if (item.kind == HandoffItemKind.thinking)
+                                OpenHandsThinkingRow(
+                                  item: item,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 3,
+                                  ),
+                                )
+                              else
+                                OpenHandsToolRow(
+                                  item: item,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 3,
+                                  ),
+                                ),
+                          ],
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

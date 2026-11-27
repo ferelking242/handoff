@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../icons/broken_icons.dart';
 import '../../../theme/app_font_weights.dart';
 import '../providers/openhands_provider.dart';
+import 'handoff_shimmer.dart';
 
 Future<void> showHandoffAccountSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -16,8 +17,33 @@ Future<void> showHandoffAccountSheet(BuildContext context) {
   );
 }
 
-class _AccountSheet extends StatelessWidget {
+class _AccountSheet extends StatefulWidget {
   const _AccountSheet();
+
+  @override
+  State<_AccountSheet> createState() => _AccountSheetState();
+}
+
+class _AccountSheetState extends State<_AccountSheet> {
+  bool _refreshing = false;
+
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    final provider = context.read<OpenHandsProvider>();
+    final ok = await provider.refreshProfile();
+    if (!mounted) return;
+    setState(() => _refreshing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Profile updated'
+              : provider.error ?? 'Could not refresh profile',
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,66 +64,96 @@ class _AccountSheet extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundColor: scheme.primary.withValues(alpha: 0.16),
-                  child: Text(
-                    user?.initial ?? 'O',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: AppFontWeights.heavy,
-                      color: scheme.primary,
-                    ),
-                  ),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    scheme.primary.withValues(alpha: 0.18),
+                    scheme.primary.withValues(alpha: 0.04),
+                  ],
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        user?.displayName ?? 'OpenHands user',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: AppFontWeights.semibold,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        user?.email ?? 'Not signed in',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: 0.18),
                 ),
-                if (user?.role.isNotEmpty == true)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 27,
+                    backgroundColor: scheme.primary.withValues(alpha: 0.18),
                     child: Text(
-                      user!.role,
+                      user?.initial ?? 'O',
                       style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: AppFontWeights.semibold,
+                        fontSize: 22,
+                        fontWeight: AppFontWeights.heavy,
                         color: scheme.primary,
                       ),
                     ),
                   ),
-              ],
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user?.displayName ?? 'OpenHands user',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: AppFontWeights.semibold,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          user?.email ?? 'Not signed in',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        if (user?.role.isNotEmpty == true) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              user!.role,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: AppFontWeights.semibold,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Refresh profile',
+                    onPressed: _refreshing ? null : _refresh,
+                    icon: _refreshing
+                        ? const HandoffShimmerBox(
+                            width: 18,
+                            height: 18,
+                            radius: 9,
+                          )
+                        : const Icon(Broken.refresh, size: 19),
+                  ),
+                ],
+              ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             _AccountRow(
               icon: Broken.building,
               label: 'Organization',
@@ -115,29 +171,100 @@ class _AccountSheet extends StatelessWidget {
               label: 'Server',
               value: provider.baseUrl,
             ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final email = user?.email;
-                if (email == null || email.isEmpty) return;
-                await Clipboard.setData(ClipboardData(text: email));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Email copied')),
-                  );
-                }
-              },
-              icon: const Icon(Broken.copy, size: 17),
-              label: const Text('Copy email'),
+            if (user?.id.isNotEmpty == true)
+              _AccountRow(
+                icon: Broken.user,
+                label: 'Account ID',
+                value: user!.id,
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: user.id));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Account ID copied')),
+                    );
+                  }
+                },
+              ),
+            _AccountRow(
+              icon: Broken.shield_tick,
+              label: 'Guard',
+              value: provider.guard.isConfigured
+                  ? provider.guard.url
+                  : 'Not configured',
             ),
-            const SizedBox(height: 8),
-            FilledButton.tonalIcon(
-              onPressed: () async {
-                final uri = Uri.parse('${provider.baseUrl}/settings');
-                await launchUrl(uri, mode: LaunchMode.externalApplication);
-              },
-              icon: const Icon(Broken.export, size: 17),
-              label: const Text('Manage on OpenHands'),
+            if (user != null && user.permissions.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'PERMISSIONS',
+                style: TextStyle(
+                  fontSize: 10,
+                  letterSpacing: 1.1,
+                  fontWeight: AppFontWeights.semibold,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final permission in user.permissions.take(8))
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest.withValues(
+                          alpha: 0.5,
+                        ),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        permission,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final email = user?.email;
+                      if (email == null || email.isEmpty) return;
+                      await Clipboard.setData(ClipboardData(text: email));
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Email copied')),
+                        );
+                      }
+                    },
+                    icon: const Icon(Broken.copy, size: 17),
+                    label: const Text('Copy email'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final uri = Uri.parse('${provider.baseUrl}/settings');
+                      await launchUrl(
+                        uri,
+                        mode: LaunchMode.externalApplication,
+                      );
+                    },
+                    icon: const Icon(Broken.export, size: 17),
+                    label: const Text('OpenHands'),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             TextButton.icon(
@@ -167,10 +294,7 @@ class _AccountSheet extends StatelessWidget {
                 }
               },
               icon: Icon(Broken.logout, size: 17, color: scheme.error),
-              label: Text(
-                'Sign out',
-                style: TextStyle(color: scheme.error),
-              ),
+              label: Text('Sign out', style: TextStyle(color: scheme.error)),
             ),
           ],
         ),
@@ -184,44 +308,55 @@ class _AccountRow extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.value,
+    this.onTap,
   });
 
   final IconData icon;
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 17, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 100,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                color: scheme.onSurfaceVariant,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 17, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 100,
+              child: Text(
+                label,
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
             ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: AppFontWeights.medium,
-                color: scheme.onSurface,
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: AppFontWeights.medium,
+                  color: scheme.onSurface,
+                ),
               ),
             ),
-          ),
-        ],
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
+              Icon(
+                Broken.copy,
+                size: 14,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -366,12 +501,13 @@ class _NewConversationSheetState extends State<_NewConversationSheet> {
                   ? Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        SizedBox(
+                        HandoffShimmerBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: scheme.onPrimary,
+                          radius: 8,
+                          baseColor: scheme.onPrimary.withValues(alpha: 0.25),
+                          highlightColor: scheme.onPrimary.withValues(
+                            alpha: 0.7,
                           ),
                         ),
                         const SizedBox(width: 10),

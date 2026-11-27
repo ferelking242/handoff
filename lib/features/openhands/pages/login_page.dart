@@ -8,6 +8,7 @@ import '../../../icons/broken_icons.dart';
 import '../../../theme/app_font_weights.dart';
 import '../providers/openhands_provider.dart';
 import '../widgets/handoff_logo.dart';
+import '../widgets/handoff_shimmer.dart';
 
 /// Sign-in surface: OpenHands device flow first, API key as a fallback for
 /// self-hosted servers.
@@ -120,13 +121,12 @@ class _SignInOptions extends StatelessWidget {
         FilledButton.icon(
           onPressed: busy ? null : provider.startDeviceSignIn,
           icon: busy
-              ? SizedBox(
+              ? HandoffShimmerBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: scheme.onPrimary,
-                  ),
+                  radius: 9,
+                  baseColor: scheme.onPrimary.withValues(alpha: 0.25),
+                  highlightColor: scheme.onPrimary.withValues(alpha: 0.7),
                 )
               : const Icon(Broken.login, size: 20),
           label: Padding(
@@ -323,14 +323,7 @@ class _DeviceCodeCard extends StatelessWidget {
           const SizedBox(height: 18),
           Row(
             children: [
-              SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: scheme.primary,
-                ),
-              ),
+              const HandoffShimmerBox(width: 16, height: 16, radius: 8),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(

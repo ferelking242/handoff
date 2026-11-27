@@ -12,6 +12,7 @@ import '../models/openhands_models.dart';
 import '../providers/openhands_provider.dart';
 import '../widgets/handoff_drawer.dart';
 import '../widgets/handoff_logo.dart';
+import '../widgets/handoff_shimmer.dart';
 import '../widgets/handoff_sheets.dart';
 import 'conversation_view.dart';
 import 'guard_page.dart';
@@ -57,7 +58,6 @@ class _Splash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: Center(
         child: Column(
@@ -65,14 +65,7 @@ class _Splash extends StatelessWidget {
           children: [
             const HandoffLogo(size: 78, radius: 24),
             const SizedBox(height: 20),
-            SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: scheme.primary,
-              ),
-            ),
+            HandoffShimmerBox(width: 90, height: 9, radius: 5),
           ],
         ),
       ),
@@ -314,14 +307,7 @@ class _WelcomeView extends StatelessWidget {
               ),
               const Spacer(),
               if (provider.conversationsLoading)
-                SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
+                const HandoffShimmerBox(width: 44, height: 8, radius: 4),
             ],
           ),
           const SizedBox(height: 8),
@@ -380,13 +366,10 @@ class _WelcomeView extends StatelessWidget {
                           ),
                         ),
                         if (conversation.isRunning)
-                          SizedBox(
+                          const HandoffShimmerBox(
                             width: 12,
                             height: 12,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: scheme.primary,
-                            ),
+                            radius: 6,
                           ),
                       ],
                     ),

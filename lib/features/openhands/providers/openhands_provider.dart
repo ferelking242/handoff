@@ -21,9 +21,9 @@ class OpenHandsProvider extends ChangeNotifier {
     OpenHandsStore? store,
     OpenHandsApi? api,
     OpenHandsCache? cache,
-  })  : _store = store ?? OpenHandsStore(),
-        _api = api ?? OpenHandsApi(),
-        _cache = cache ?? OpenHandsCache();
+  }) : _store = store ?? OpenHandsStore(),
+       _api = api ?? OpenHandsApi(),
+       _cache = cache ?? OpenHandsCache();
 
   final OpenHandsStore _store;
   final OpenHandsApi _api;
@@ -104,6 +104,16 @@ class OpenHandsProvider extends ChangeNotifier {
   bool _queuePaused = false;
   bool _drainingQueue = false;
 
+  bool _historySyncRunning = false;
+  int _historySyncTotal = 0;
+  int _historySyncCompleted = 0;
+  String? _historySyncError;
+  DateTime? _historySyncLastAt;
+  final Map<String, double> _conversationSyncProgress = {};
+  final Map<String, String> _conversationSyncErrors = {};
+  final Map<String, DateTime?> _syncedUpdatedAt = {};
+  Timer? _historySyncTimer;
+
   List<OpenHandsFolder> _folders = const [];
   List<OpenHandsFolder> get folders => _folders;
 
@@ -116,7 +126,8 @@ class OpenHandsProvider extends ChangeNotifier {
 
   bool get isSignedIn => _authStatus == OpenHandsAuthStatus.signedIn;
 
-  bool get agentRunning => _streaming.isNotEmpty || (_active?.isRunning ?? false);
+  bool get agentRunning =>
+      _streaming.isNotEmpty || (_active?.isRunning ?? false);
 
   List<QueuedPrompt> get queuedPrompts {
     final id = _active?.id;
@@ -125,6 +136,23 @@ class OpenHandsProvider extends ChangeNotifier {
   }
 
   bool get queuePaused => _queuePaused;
+
+  bool get historySyncRunning => _historySyncRunning;
+  int get historySyncTotal => _historySyncTotal;
+  int get historySyncCompleted => _historySyncCompleted;
+  String? get historySyncError => _historySyncError;
+  DateTime? get historySyncLastAt => _historySyncLastAt;
+
+  double get historySyncProgress {
+    if (_historySyncTotal == 0) return 0;
+    return (_historySyncCompleted / _historySyncTotal).clamp(0, 1);
+  }
+
+  double conversationSyncProgress(String conversationId) =>
+      _conversationSyncProgress[conversationId] ?? 0;
+
+  String? conversationSyncError(String conversationId) =>
+      _conversationSyncErrors[conversationId];
 
   List<OpenHandsConversation> get visibleConversations => _conversations
       .where((conversation) => !_archivedIds.contains(conversation.id))
@@ -163,6 +191,7 @@ class OpenHandsProvider extends ChangeNotifier {
       _authStatus = OpenHandsAuthStatus.signedIn;
       notifyListeners();
       unawaited(refreshConversations());
+      startHistorySync();
     } on OpenHandsApiException catch (error) {
       if (error.statusCode == 401 || error.statusCode == 403) {
         await _store.clearToken();
@@ -312,6 +341,7 @@ class OpenHandsProvider extends ChangeNotifier {
       _error = null;
       notifyListeners();
       await refreshConversations();
+      startHistorySync();
     } catch (error) {
       _api.token = null;
       _devicePolling = false;
@@ -324,10 +354,45 @@ class OpenHandsProvider extends ChangeNotifier {
   }
 
   String _describeError(Object error) {
-    if (error is http.ClientException || error is TimeoutException) {
+    if (error is OpenHandsApiException) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        return 'Your OpenHands session expired. Sign in again.';
+      }
+      if ((error.statusCode ?? 0) >= 500) {
+        return 'OpenHands is temporarily unavailable. Try again in a moment.';
+      }
+      return error.message;
+    }
+    final text = error.toString().toLowerCase();
+    if (error is http.ClientException ||
+        error is TimeoutException ||
+        text.contains('socketexception') ||
+        text.contains('handshakeexception') ||
+        text.contains('failed host lookup') ||
+        text.contains('connection closed')) {
       return 'Could not reach OpenHands. Check your connection and try again.';
     }
     return error.toString();
+  }
+
+  /// Re-reads `/api/v1/users/me` so the account sheet reflects role, org and
+  /// model changes made on the web app.
+  Future<bool> refreshProfile() async {
+    if (!isSignedIn) return false;
+    try {
+      _user = await _api.me();
+      _error = null;
+      notifyListeners();
+      return true;
+    } catch (error) {
+      if (_isAuthError(error)) {
+        await _expireSession();
+        return false;
+      }
+      _error = _describeError(error);
+      notifyListeners();
+      return false;
+    }
   }
 
   bool _isAuthError(Object error) =>
@@ -341,6 +406,7 @@ class OpenHandsProvider extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    stopHistorySync();
     _socketGeneration++;
     _cancelSocket();
     _deviceGeneration++;
@@ -357,6 +423,14 @@ class OpenHandsProvider extends ChangeNotifier {
     _optimistic.clear();
     _historyLoaded = false;
     _lastSeq = -1;
+    _historySyncRunning = false;
+    _historySyncTotal = 0;
+    _historySyncCompleted = 0;
+    _historySyncError = null;
+    _historySyncLastAt = null;
+    _conversationSyncProgress.clear();
+    _conversationSyncErrors.clear();
+    _syncedUpdatedAt.clear();
     _deviceNotice = null;
     _authStatus = OpenHandsAuthStatus.signedOut;
     _error = null;
@@ -397,6 +471,7 @@ class OpenHandsProvider extends ChangeNotifier {
       final page = await _api.searchConversations(limit: 50);
       _conversations = page.items;
       _nextPageId = page.nextPageId;
+      unawaited(syncAllHistories(silent: true));
     } catch (error) {
       if (_isAuthError(error)) {
         await _expireSession();
@@ -428,6 +503,157 @@ class OpenHandsProvider extends ChangeNotifier {
     } finally {
       _conversationsLoading = false;
       notifyListeners();
+    }
+  }
+
+  void startHistorySync() {
+    _historySyncTimer?.cancel();
+    _historySyncTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(syncAllHistories(silent: true));
+    });
+    unawaited(syncAllHistories());
+  }
+
+  void stopHistorySync() {
+    _historySyncTimer?.cancel();
+    _historySyncTimer = null;
+  }
+
+  Future<List<OpenHandsConversation>> _fetchAllConversations() async {
+    final all = <OpenHandsConversation>[];
+    final seen = <String>{};
+    final seenPages = <String>{};
+    String? pageId;
+    while (true) {
+      final page = await _api.searchConversations(limit: 100, pageId: pageId);
+      for (final conversation in page.items) {
+        if (seen.add(conversation.id)) all.add(conversation);
+      }
+      final next = page.nextPageId;
+      if (next == null || next.isEmpty || !seenPages.add(next)) break;
+      pageId = next;
+      if (all.length >= 1000) break;
+    }
+    return all;
+  }
+
+  Future<void> syncAllHistories({bool silent = false}) async {
+    if (!isSignedIn || _historySyncRunning) return;
+    _historySyncRunning = true;
+    _historySyncError = null;
+    if (!silent) {
+      _historySyncCompleted = 0;
+      _historySyncTotal = 0;
+    }
+    notifyListeners();
+
+    try {
+      final all = await _fetchAllConversations();
+      if (!isSignedIn) return;
+      _conversations = all;
+      _nextPageId = null;
+
+      final pending = all
+          .where(
+            (conversation) =>
+                _syncedUpdatedAt[conversation.id] != conversation.updatedAt ||
+                !_conversationSyncProgress.containsKey(conversation.id),
+          )
+          .toList(growable: false);
+      _historySyncTotal = all.length;
+      _historySyncCompleted = all.length - pending.length;
+      for (final conversation in all) {
+        if (_syncedUpdatedAt[conversation.id] == conversation.updatedAt) {
+          _conversationSyncProgress[conversation.id] = 1;
+        }
+      }
+      notifyListeners();
+
+      final queue = List<OpenHandsConversation>.of(pending);
+      final workerCount = queue.length < 4 ? queue.length : 4;
+      Future<void> worker() async {
+        while (queue.isNotEmpty) {
+          final conversation = queue.removeAt(0);
+          await _syncConversationHistory(conversation);
+          _historySyncCompleted++;
+          notifyListeners();
+        }
+      }
+
+      await Future.wait(
+        List<Future<void>>.generate(workerCount, (_) => worker()),
+      );
+      _historySyncLastAt = DateTime.now();
+    } catch (error) {
+      if (_isAuthError(error)) {
+        await _expireSession();
+        return;
+      }
+      _historySyncError = _describeError(error);
+    } finally {
+      _historySyncRunning = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _syncConversationHistory(
+    OpenHandsConversation conversation,
+  ) async {
+    final id = conversation.id;
+    _conversationSyncProgress[id] = 0.2;
+    _conversationSyncErrors.remove(id);
+    notifyListeners();
+
+    CachedConversationHistory cached;
+    try {
+      cached = await _cache.read(id);
+    } catch (_) {
+      cached = const CachedConversationHistory();
+    }
+
+    if (conversation.isPaused || !conversation.canStream) {
+      _conversationSyncProgress[id] = 1;
+      if (cached.isEmpty) {
+        _conversationSyncErrors[id] =
+            'Sandbox asleep. Open it in OpenHands to download history.';
+      } else {
+        _syncedUpdatedAt[id] = conversation.updatedAt;
+      }
+      return;
+    }
+
+    final all = <OpenHandsEvent>[...cached.events];
+    final seenIds = cached.events.map((event) => event.id).toSet();
+    final seenPages = <String>{};
+    String? pageId;
+    try {
+      while (true) {
+        final page = await _api.searchEvents(
+          conversation,
+          limit: 100,
+          pageId: pageId,
+          sortOrder: 'TIMESTAMP',
+        );
+        for (final event in page.items) {
+          if (seenIds.add(event.id)) all.add(event);
+        }
+        final next = page.nextPageId;
+        if (next == null || next.isEmpty || !seenPages.add(next)) break;
+        pageId = next;
+        _conversationSyncProgress[id] = 0.65;
+        notifyListeners();
+        if (all.length >= 20000) break;
+      }
+      try {
+        await _cache.writeSnapshot(id, all);
+      } catch (_) {
+        // The live cache still has the previous snapshot.
+      }
+      _syncedUpdatedAt[id] = conversation.updatedAt;
+      _conversationSyncProgress[id] = 1;
+    } catch (error) {
+      _conversationSyncProgress[id] = 1;
+      _conversationSyncErrors[id] = _describeError(error);
     }
   }
 
@@ -589,20 +815,22 @@ class OpenHandsProvider extends ChangeNotifier {
       _socket = socket;
 
       unawaited(
-        socket.ready.then((_) {
-          if (generation != _socketGeneration ||
-              !identical(_socket, socket)) {
-            return;
-          }
-          final key = conversation.sessionApiKey;
-          if (key != null && key.isNotEmpty) {
-            socket.sink.add(
-              jsonEncode({'type': 'auth', 'session_api_key': key}),
-            );
-          }
-        }).catchError((Object error) {
-          _handleSocketClosed(conversation, generation, error, socket);
-        }),
+        socket.ready
+            .then((_) {
+              if (generation != _socketGeneration ||
+                  !identical(_socket, socket)) {
+                return;
+              }
+              final key = conversation.sessionApiKey;
+              if (key != null && key.isNotEmpty) {
+                socket.sink.add(
+                  jsonEncode({'type': 'auth', 'session_api_key': key}),
+                );
+              }
+            })
+            .catchError((Object error) {
+              _handleSocketClosed(conversation, generation, error, socket);
+            }),
       );
 
       socket.stream.listen(
@@ -658,9 +886,7 @@ class OpenHandsProvider extends ChangeNotifier {
       case 'durable':
         final rawEvent = frame['event'];
         if (rawEvent is! Map) return;
-        final event = OpenHandsEvent.fromJson(
-          rawEvent.cast<String, dynamic>(),
-        );
+        final event = OpenHandsEvent.fromJson(rawEvent.cast<String, dynamic>());
         final seq = frame['seq'];
         if (seq is num) {
           final value = seq.toInt();
@@ -714,7 +940,9 @@ class OpenHandsProvider extends ChangeNotifier {
         _rebuildTimeline();
         notifyListeners();
       case 'error':
-        _timelineError = (frame['detail'] ?? frame['code'] ?? 'The event stream failed.').toString();
+        _timelineError =
+            (frame['detail'] ?? frame['code'] ?? 'The event stream failed.')
+                .toString();
         notifyListeners();
       default:
         return;
@@ -768,7 +996,9 @@ class OpenHandsProvider extends ChangeNotifier {
         ? (message['role'] ?? event.source).toString()
         : event.source;
     if (role != 'user') return;
-    final text = contentToText(message is Map ? message['content'] : message).trim();
+    final text = contentToText(
+      message is Map ? message['content'] : message,
+    ).trim();
     if (text.isEmpty) return;
     _optimistic.removeWhere((item) => item.text.trim() == text);
   }
@@ -1164,9 +1394,8 @@ class OpenHandsProvider extends ChangeNotifier {
     if (trimmed.isEmpty) return;
     _folders = _folders
         .map(
-          (folder) => folder.id == folderId
-              ? folder.copyWith(name: trimmed)
-              : folder,
+          (folder) =>
+              folder.id == folderId ? folder.copyWith(name: trimmed) : folder,
         )
         .toList(growable: false);
     await _store.writeFolders(_folders);
@@ -1185,13 +1414,15 @@ class OpenHandsProvider extends ChangeNotifier {
     String conversationId,
     String? folderId,
   ) async {
-    _folders = _folders.map((folder) {
-      final ids = folder.conversationIds
-          .where((id) => id != conversationId)
-          .toList(growable: true);
-      if (folder.id == folderId) ids.add(conversationId);
-      return folder.copyWith(conversationIds: ids);
-    }).toList(growable: false);
+    _folders = _folders
+        .map((folder) {
+          final ids = folder.conversationIds
+              .where((id) => id != conversationId)
+              .toList(growable: true);
+          if (folder.id == folderId) ids.add(conversationId);
+          return folder.copyWith(conversationIds: ids);
+        })
+        .toList(growable: false);
     await _store.writeFolders(_folders);
     notifyListeners();
   }
@@ -1448,9 +1679,7 @@ class OpenHandsProvider extends ChangeNotifier {
           if (role == 'system' || role == 'tool') continue;
           var reasoning = role == 'assistant'
               ? reasoningToText(
-                  message is Map
-                      ? message.cast<String, dynamic>()
-                      : null,
+                  message is Map ? message.cast<String, dynamic>() : null,
                 )
               : '';
           if (role == 'assistant' && reasoning.isEmpty) {
@@ -1493,8 +1722,9 @@ class OpenHandsProvider extends ChangeNotifier {
 
           if (toolKey == 'think') {
             final direct = (action['thought'] ?? '').toString().trim();
-            final reasoning =
-                direct.isNotEmpty ? direct : reasoningToText(event.raw);
+            final reasoning = direct.isNotEmpty
+                ? direct
+                : reasoningToText(event.raw);
             if (reasoning.isNotEmpty) {
               items.add(
                 HandoffTimelineItem(
@@ -1513,7 +1743,21 @@ class OpenHandsProvider extends ChangeNotifier {
             continue;
           }
 
+          final thought = stripThinkPrefix(
+            contentToText(event.raw['thought']).trim(),
+          );
           final reasoning = reasoningToText(event.raw);
+          if (thought.isNotEmpty && thought != reasoning) {
+            items.add(
+              HandoffTimelineItem(
+                id: 'thought:${event.id}',
+                kind: HandoffItemKind.assistant,
+                text: thought,
+                at: event.timestamp,
+                finishedAt: event.timestamp,
+              ),
+            );
+          }
           if (reasoning.isNotEmpty) {
             items.add(
               HandoffTimelineItem(
@@ -1527,12 +1771,13 @@ class OpenHandsProvider extends ChangeNotifier {
           }
 
           if (toolKey == 'finish') {
-            final message = (action['message'] ??
-                    action['final_message'] ??
-                    event.raw['message'] ??
-                    '')
-                .toString()
-                .trim();
+            final message =
+                (action['message'] ??
+                        action['final_message'] ??
+                        event.raw['message'] ??
+                        '')
+                    .toString()
+                    .trim();
             if (message.isNotEmpty) {
               items.add(
                 HandoffTimelineItem(
@@ -1729,6 +1974,7 @@ class OpenHandsProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    stopHistorySync();
     _socketGeneration++;
     _cancelSocket();
     _deviceTimer?.cancel();

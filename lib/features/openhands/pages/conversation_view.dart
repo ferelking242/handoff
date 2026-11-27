@@ -11,6 +11,7 @@ import '../../home/widgets/chat_input_bar.dart';
 import '../models/openhands_models.dart';
 import '../providers/openhands_provider.dart';
 import '../widgets/handoff_logo.dart';
+import '../widgets/handoff_shimmer.dart';
 import '../widgets/timeline_rows.dart';
 import 'guard_page.dart';
 import 'settings_page.dart';
@@ -30,6 +31,7 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
   final FocusNode _composerFocus = FocusNode();
   int _lastItemCount = 0;
   bool _atBottom = true;
+  bool _atTop = true;
 
   @override
   void initState() {
@@ -50,9 +52,22 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
     final atBottom = position.pixels >= position.maxScrollExtent - 80;
-    if (atBottom != _atBottom) {
-      setState(() => _atBottom = atBottom);
+    final atTop = position.pixels <= 80;
+    if (atBottom != _atBottom || atTop != _atTop) {
+      setState(() {
+        _atBottom = atBottom;
+        _atTop = atTop;
+      });
     }
+  }
+
+  void _scrollToTop() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _scrollToBottom({bool animate = true}) {
@@ -127,6 +142,7 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
   Widget build(BuildContext context) {
     final provider = context.watch<OpenHandsProvider>();
     final timeline = provider.timeline;
+    final groups = _groupTimeline(timeline);
     final scheme = Theme.of(context).colorScheme;
 
     if (timeline.length != _lastItemCount) {
@@ -138,7 +154,7 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
     }
 
     if (provider.timelineLoading && timeline.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const HandoffTimelineSkeleton();
     }
 
     if (timeline.isEmpty && provider.timelineError != null) {
@@ -158,11 +174,19 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
                   : ListView.builder(
                       controller: _scrollController,
                       padding: const EdgeInsets.only(top: 8, bottom: 8),
-                      itemCount: timeline.length,
+                      itemCount: groups.length,
                       itemBuilder: (context, index) {
-                        final item = timeline[index];
+                        final group = groups[index];
+                        if (group.items.length > 1) {
+                          return OpenHandsWorkedGroup(
+                            key: ValueKey(
+                              'worked-${group.items.first.id}-${group.items.last.id}',
+                            ),
+                            items: group.items,
+                          );
+                        }
                         return _TimelineRow(
-                          item: item,
+                          item: group.items.first,
                           conversationId: provider.active?.id ?? 'handoff',
                         );
                       },
@@ -170,33 +194,21 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
               Positioned(
                 right: 16,
                 bottom: 12,
-                child: AnimatedOpacity(
-                  opacity: _atBottom ? 0 : 1,
-                  duration: const Duration(milliseconds: 180),
-                  child: AnimatedScale(
-                    scale: _atBottom ? 0.85 : 1,
-                    duration: const Duration(milliseconds: 180),
-                    child: IgnorePointer(
-                      ignoring: _atBottom,
-                      child: Material(
-                        color: scheme.surfaceContainerHighest,
-                        elevation: 3,
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => _scrollToBottom(),
-                          child: Padding(
-                            padding: const EdgeInsets.all(9),
-                            child: Icon(
-                              Broken.arrow_down_2,
-                              size: 20,
-                              color: scheme.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _ScrollArrow(
+                      icon: Broken.arrow_up_2,
+                      visible: !_atTop,
+                      onTap: _scrollToTop,
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    _ScrollArrow(
+                      icon: Broken.arrow_down_2,
+                      visible: !_atBottom,
+                      onTap: _scrollToBottom,
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -242,6 +254,79 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
           sendButtonTooltip: 'Send',
         ),
       ],
+    );
+  }
+}
+
+class _TimelineGroup {
+  const _TimelineGroup(this.items);
+
+  final List<HandoffTimelineItem> items;
+}
+
+List<_TimelineGroup> _groupTimeline(List<HandoffTimelineItem> timeline) {
+  final groups = <_TimelineGroup>[];
+  var index = 0;
+  while (index < timeline.length) {
+    final item = timeline[index];
+    if (item.kind != HandoffItemKind.thinking &&
+        item.kind != HandoffItemKind.action) {
+      groups.add(_TimelineGroup([item]));
+      index++;
+      continue;
+    }
+    final run = <HandoffTimelineItem>[];
+    while (index < timeline.length) {
+      final next = timeline[index];
+      if (next.kind != HandoffItemKind.thinking &&
+          next.kind != HandoffItemKind.action) {
+        break;
+      }
+      run.add(next);
+      index++;
+    }
+    groups.add(_TimelineGroup(run));
+  }
+  return groups;
+}
+
+class _ScrollArrow extends StatelessWidget {
+  const _ScrollArrow({
+    required this.icon,
+    required this.visible,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool visible;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: const Duration(milliseconds: 180),
+      child: AnimatedScale(
+        scale: visible ? 1 : 0.85,
+        duration: const Duration(milliseconds: 180),
+        child: IgnorePointer(
+          ignoring: !visible,
+          child: Material(
+            color: scheme.surfaceContainerHighest,
+            elevation: 3,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.all(9),
+                child: Icon(icon, size: 20, color: scheme.onSurface),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
