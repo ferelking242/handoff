@@ -47,8 +47,8 @@ class EventPage {
 /// server.
 class OpenHandsApi {
   OpenHandsApi({String baseUrl = defaultBaseUrl, http.Client? client})
-      : _baseUrl = normalizeBaseUrl(baseUrl),
-        _client = client ?? http.Client();
+    : _baseUrl = normalizeBaseUrl(baseUrl),
+      _client = client ?? http.Client();
 
   static const String defaultBaseUrl = 'https://app.all-hands.dev';
   static const String clientSource = 'handoff';
@@ -99,28 +99,49 @@ class OpenHandsApi {
   }) async {
     Object? lastError;
     for (var attempt = 0; attempt < 3; attempt++) {
+      // Android can keep a dead keep-alive socket after a network change.
+      // Retries use a fresh client so they do not reuse that socket.
+      final client = attempt == 0 ? _client : http.Client();
       try {
-        final response = await _client
+        final response = await client
             .get(
               uri,
               headers: {
                 'Accept': 'application/json',
+                'Connection': 'close',
                 ..._clientHeaders,
                 ...?headers,
               },
             )
-            .timeout(const Duration(seconds: 30));
+            .timeout(const Duration(seconds: 20));
         return _decode(response);
-      } on http.ClientException catch (error) {
+      } catch (error) {
+        final retryableStatus =
+            error is OpenHandsApiException &&
+            ((error.statusCode ?? 0) >= 500 || error.statusCode == 429);
+        if (!retryableStatus && !_isTransientNetworkError(error)) rethrow;
         lastError = error;
-      } on TimeoutException catch (error) {
-        lastError = error;
+      } finally {
+        if (!identical(client, _client)) client.close();
       }
       if (attempt < 2) {
-        await Future<void>.delayed(Duration(milliseconds: 300 * (attempt + 1)));
+        await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
       }
     }
     throw lastError!;
+  }
+
+  bool _isTransientNetworkError(Object error) {
+    if (error is http.ClientException || error is TimeoutException) {
+      return true;
+    }
+    final text = error.toString().toLowerCase();
+    return text.contains('socketexception') ||
+        text.contains('connection closed') ||
+        text.contains('connection reset') ||
+        text.contains('failed host lookup') ||
+        text.contains('handshakeexception') ||
+        text.contains('software caused connection abort');
   }
 
   Future<Map<String, dynamic>> _postJson(
@@ -147,11 +168,7 @@ class OpenHandsApi {
   }) async {
     final response = await _client.delete(
       uri,
-      headers: {
-        'Accept': 'application/json',
-        ..._clientHeaders,
-        ...?headers,
-      },
+      headers: {'Accept': 'application/json', ..._clientHeaders, ...?headers},
     );
     return _decode(response);
   }
@@ -370,24 +387,20 @@ class OpenHandsApi {
     String? branch,
     String? title,
   }) async {
-    final data = await _postJson(
-      _uri('/api/v1/app-conversations'),
-      {
-        'initial_message': {
-          'role': 'user',
-          'content': [
-            {'type': 'text', 'text': message},
-          ],
-          'run': true,
-        },
-        if (repository != null && repository.trim().isNotEmpty)
-          'selected_repository': repository.trim(),
-        if (branch != null && branch.trim().isNotEmpty)
-          'selected_branch': branch.trim(),
-        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+    final data = await _postJson(_uri('/api/v1/app-conversations'), {
+      'initial_message': {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': message},
+        ],
+        'run': true,
       },
-      headers: _authHeaders,
-    );
+      if (repository != null && repository.trim().isNotEmpty)
+        'selected_repository': repository.trim(),
+      if (branch != null && branch.trim().isNotEmpty)
+        'selected_branch': branch.trim(),
+      if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+    }, headers: _authHeaders);
 
     final directId = data['app_conversation_id']?.toString();
     if (directId != null && directId.isNotEmpty) {
@@ -494,7 +507,10 @@ class OpenHandsApi {
         .whereType<Map>()
         .map((e) => OpenHandsEvent.fromJson(e.cast<String, dynamic>()))
         .toList(growable: false);
-    return EventPage(items: items, nextPageId: data['next_page_id']?.toString());
+    return EventPage(
+      items: items,
+      nextPageId: data['next_page_id']?.toString(),
+    );
   }
 
   Future<void> sendMessage(
@@ -507,17 +523,13 @@ class OpenHandsApi {
         'This conversation has no live sandbox. Wake it up in OpenHands first.',
       );
     }
-    await _postJson(
-      Uri.parse('$base/events'),
-      {
-        'role': 'user',
-        'content': [
-          {'type': 'text', 'text': text},
-        ],
-        'run': true,
-      },
-      headers: _sessionHeaders(conversation),
-    );
+    await _postJson(Uri.parse('$base/events'), {
+      'role': 'user',
+      'content': [
+        {'type': 'text', 'text': text},
+      ],
+      'run': true,
+    }, headers: _sessionHeaders(conversation));
   }
 
   Future<void> interruptConversation(OpenHandsConversation conversation) async {

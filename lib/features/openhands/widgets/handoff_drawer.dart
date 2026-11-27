@@ -92,7 +92,9 @@ class HandoffDrawer extends StatelessWidget {
                         highlightColor: scheme.onPrimary.withValues(alpha: 0.7),
                       )
                     : const Icon(Broken.add, size: 18),
-                label: Text(provider.creating ? 'Starting…' : 'New conversation'),
+                label: Text(
+                  provider.creating ? 'Starting…' : 'New conversation',
+                ),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(46),
                   shape: RoundedRectangleBorder(
@@ -142,7 +144,12 @@ class HandoffDrawer extends StatelessWidget {
                 ],
               ),
             ),
-            Expanded(child: _ConversationList(provider: provider, onSelect: onSelectConversation)),
+            Expanded(
+              child: _ConversationList(
+                provider: provider,
+                onSelect: onSelectConversation,
+              ),
+            ),
             _DrawerFooter(
               provider: provider,
               onOpenAccount: onOpenAccount,
@@ -171,9 +178,7 @@ class _HistorySyncBanner extends StatelessWidget {
       decoration: BoxDecoration(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.32),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: scheme.outlineVariant.withValues(alpha: 0.3),
-        ),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.3)),
       ),
       child: Row(
         children: [
@@ -184,18 +189,23 @@ class _HistorySyncBanner extends StatelessWidget {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  CircularProgressIndicator(
-                    value: provider.historySyncProgress,
-                    strokeWidth: 3,
-                    backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
-                    color: scheme.primary,
-                  ),
-                  Text(
-                    '$percent%',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: AppFontWeights.semibold,
-                      color: scheme.onSurface,
+                  const HandoffShimmerBox(width: 34, height: 34, radius: 17),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.82),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$percent%',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: AppFontWeights.semibold,
+                        color: scheme.onSurface,
+                      ),
                     ),
                   ),
                 ],
@@ -497,7 +507,10 @@ class _FolderHeader extends StatelessWidget {
                 ),
                 Text(
                   '$count',
-                  style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
                 PopupMenuButton<String>(
                   icon: Icon(
@@ -511,8 +524,14 @@ class _FolderHeader extends StatelessWidget {
                     if (value == 'delete') onDelete();
                   },
                   itemBuilder: (context) => const [
-                    PopupMenuItem(value: 'rename', child: Text('Rename folder')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete folder')),
+                    PopupMenuItem(
+                      value: 'rename',
+                      child: Text('Rename folder'),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Delete folder'),
+                    ),
                   ],
                 ),
               ],
@@ -614,6 +633,52 @@ class _ConversationTile extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 6),
+                            if (provider.conversationSyncProgress(
+                                      conversation.id,
+                                    ) >
+                                    0 &&
+                                provider.conversationSyncProgress(
+                                      conversation.id,
+                                    ) <
+                                    1)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: _SyncProgressBadge(
+                                  progress: provider.conversationSyncProgress(
+                                    conversation.id,
+                                  ),
+                                ),
+                              )
+                            else if (provider.historySyncRunning &&
+                                provider.conversationSyncProgress(
+                                      conversation.id,
+                                    ) ==
+                                    0)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 6),
+                                child: HandoffShimmerBox(
+                                  width: 13,
+                                  height: 13,
+                                  radius: 7,
+                                ),
+                              )
+                            else if (provider.conversationSyncError(
+                                  conversation.id,
+                                ) !=
+                                null)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Tooltip(
+                                  message: provider.conversationSyncError(
+                                    conversation.id,
+                                  )!,
+                                  child: Icon(
+                                    Broken.warning_2,
+                                    size: 13,
+                                    color: scheme.error,
+                                  ),
+                                ),
+                              ),
                             Text(
                               _relative(conversation.updatedAt),
                               style: TextStyle(
@@ -768,6 +833,41 @@ class _SwipeBackground extends StatelessWidget {
               color: Colors.white,
               fontSize: 12,
               fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SyncProgressBadge extends StatelessWidget {
+  const _SyncProgressBadge({required this.progress});
+
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final percent = (progress.clamp(0, 1) * 100).round();
+    return SizedBox(
+      width: 24,
+      height: 24,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CircularProgressIndicator(
+            value: progress.clamp(0, 1),
+            strokeWidth: 2.2,
+            backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
+            color: scheme.primary,
+          ),
+          Text(
+            '$percent',
+            style: TextStyle(
+              fontSize: 7,
+              fontWeight: AppFontWeights.semibold,
+              color: scheme.onSurface,
             ),
           ),
         ],
@@ -969,9 +1069,7 @@ class _DrawerFooter extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
       decoration: BoxDecoration(
         border: Border(
-          top: BorderSide(
-            color: scheme.outlineVariant.withValues(alpha: 0.4),
-          ),
+          top: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.4)),
         ),
       ),
       child: Row(

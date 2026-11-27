@@ -199,13 +199,13 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
                   children: [
                     _ScrollArrow(
                       icon: Broken.arrow_up_2,
-                      visible: !_atTop,
+                      enabled: !_atTop,
                       onTap: _scrollToTop,
                     ),
                     const SizedBox(height: 8),
                     _ScrollArrow(
                       icon: Broken.arrow_down_2,
-                      visible: !_atBottom,
+                      enabled: !_atBottom,
                       onTap: _scrollToBottom,
                     ),
                   ],
@@ -293,25 +293,25 @@ List<_TimelineGroup> _groupTimeline(List<HandoffTimelineItem> timeline) {
 class _ScrollArrow extends StatelessWidget {
   const _ScrollArrow({
     required this.icon,
-    required this.visible,
+    required this.enabled,
     required this.onTap,
   });
 
   final IconData icon;
-  final bool visible;
+  final bool enabled;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return AnimatedOpacity(
-      opacity: visible ? 1 : 0,
+      opacity: enabled ? 1 : 0.32,
       duration: const Duration(milliseconds: 180),
       child: AnimatedScale(
-        scale: visible ? 1 : 0.85,
+        scale: enabled ? 1 : 0.9,
         duration: const Duration(milliseconds: 180),
         child: IgnorePointer(
-          ignoring: !visible,
+          ignoring: !enabled,
           child: Material(
             color: scheme.surfaceContainerHighest,
             elevation: 3,
@@ -388,8 +388,12 @@ class _TimelineRow extends StatelessWidget {
   Widget build(BuildContext context) {
     if (item.kind == HandoffItemKind.error) return _ErrorRow(item: item);
     if (item.kind == HandoffItemKind.notice) return _NoticeRow(item: item);
-    if (item.kind == HandoffItemKind.thinking) return OpenHandsThinkingRow(item: item);
-    if (item.kind == HandoffItemKind.action) return OpenHandsToolRow(item: item);
+    if (item.kind == HandoffItemKind.thinking) {
+      return OpenHandsThinkingRow(item: item);
+    }
+    if (item.kind == HandoffItemKind.action) {
+      return OpenHandsToolRow(item: item);
+    }
     return ChatMessageWidget(
       key: ValueKey('${item.kind.name}-${item.id}'),
       message: _message(),
@@ -403,9 +407,9 @@ class _TimelineRow extends StatelessWidget {
       showThinkingCards: false,
       showToolCards: true,
       collapseThinkingSteps: true,
-      onGuard: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const OpenHandsGuardPage()),
-      ),
+      onGuard: () => Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (_) => const OpenHandsGuardPage())),
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
@@ -80,18 +82,34 @@ class OpenHandsHomePage extends StatefulWidget {
   State<OpenHandsHomePage> createState() => _OpenHandsHomePageState();
 }
 
-class _OpenHandsHomePageState extends State<OpenHandsHomePage> {
+class _OpenHandsHomePageState extends State<OpenHandsHomePage>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = context.read<OpenHandsProvider>();
       if (provider.conversations.isEmpty) {
         provider.refreshConversations();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final provider = context.read<OpenHandsProvider>();
+    unawaited(provider.refreshConversations());
+    unawaited(provider.syncAllHistories(silent: true));
   }
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();

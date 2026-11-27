@@ -197,16 +197,29 @@ class OpenHandsProvider extends ChangeNotifier {
         await _store.clearToken();
         _api.token = null;
         _authStatus = OpenHandsAuthStatus.signedOut;
-      } else {
-        _authStatus = OpenHandsAuthStatus.error;
-        _error = error.message;
+        notifyListeners();
+        return;
       }
-      notifyListeners();
-    } catch (error) {
+      if ((error.statusCode ?? 0) >= 500) {
+        _enterSignedInWithoutProfile();
+        return;
+      }
       _authStatus = OpenHandsAuthStatus.error;
-      _error = 'Could not reach OpenHands: $error';
+      _error = error.message;
       notifyListeners();
+    } catch (_) {
+      // A network blip at launch must not lock the user out of a valid
+      // session. Enter the client and let the normal refresh paths retry.
+      _enterSignedInWithoutProfile();
     }
+  }
+
+  void _enterSignedInWithoutProfile() {
+    _authStatus = OpenHandsAuthStatus.signedIn;
+    _error = null;
+    notifyListeners();
+    unawaited(refreshConversations());
+    startHistorySync();
   }
 
   Future<void> retry() async {
@@ -370,7 +383,7 @@ class OpenHandsProvider extends ChangeNotifier {
         text.contains('handshakeexception') ||
         text.contains('failed host lookup') ||
         text.contains('connection closed')) {
-      return 'Could not reach OpenHands. Check your connection and try again.';
+      return 'Could not reach OpenHands at $baseUrl. Check your connection and the server address in Settings.';
     }
     return error.toString();
   }
@@ -477,7 +490,9 @@ class OpenHandsProvider extends ChangeNotifier {
         await _expireSession();
         return;
       }
-      _conversationsError = _describeError(error);
+      if (_conversations.isEmpty) {
+        _conversationsError = _describeError(error);
+      }
     } finally {
       _conversationsLoading = false;
       notifyListeners();
@@ -570,7 +585,11 @@ class OpenHandsProvider extends ChangeNotifier {
       notifyListeners();
 
       final queue = List<OpenHandsConversation>.of(pending);
-      final workerCount = queue.length < 4 ? queue.length : 4;
+      for (final conversation in queue) {
+        _conversationSyncProgress[conversation.id] = 0.01;
+      }
+      notifyListeners();
+      final workerCount = queue.length < 8 ? queue.length : 8;
       Future<void> worker() async {
         while (queue.isNotEmpty) {
           final conversation = queue.removeAt(0);
@@ -1747,7 +1766,10 @@ class OpenHandsProvider extends ChangeNotifier {
             contentToText(event.raw['thought']).trim(),
           );
           final reasoning = reasoningToText(event.raw);
-          if (thought.isNotEmpty && thought != reasoning) {
+          // OpenHands shows the action thought as an assistant message. Keep
+          // it even when it equals reasoning_content, otherwise narration
+          // disappears and only the final answer remains.
+          if (thought.isNotEmpty) {
             items.add(
               HandoffTimelineItem(
                 id: 'thought:${event.id}',
@@ -1758,7 +1780,7 @@ class OpenHandsProvider extends ChangeNotifier {
               ),
             );
           }
-          if (reasoning.isNotEmpty) {
+          if (reasoning.isNotEmpty && reasoning != thought) {
             items.add(
               HandoffTimelineItem(
                 id: 'reason:${event.id}',

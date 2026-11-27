@@ -113,7 +113,7 @@ class OpenHandsHelpPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Handoff downloads every conversation history in parallel. The percentage circle in the conversation drawer shows how many histories are done. After the first pass, changed conversations are refreshed automatically, and the open conversation stays live over its socket.',
+                  'Handoff downloads every conversation history in parallel. Each conversation shows its own percentage circle while its history downloads, and the banner shows the overall count. After the first pass, changed conversations are refreshed every 30 seconds and when the app returns to the foreground. The open conversation stays live over its socket.',
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.45,

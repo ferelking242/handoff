@@ -35,7 +35,11 @@ void main() {
           'source': 'environment',
           'action_id': 'think-1',
           'tool_call_id': 'call-think',
-          'observation': {'content': [{'type': 'text', 'text': 'ok'}]},
+          'observation': {
+            'content': [
+              {'type': 'text', 'text': 'ok'},
+            ],
+          },
         }),
       ]);
 
@@ -115,6 +119,96 @@ void main() {
       expect(items[1].text, 'The user wants the source tree.');
     });
 
+    test('action thoughts stay visible when they match reasoning content', () {
+      final items = provider.debugMapEvents([
+        _event({
+          'id': 'action-same',
+          'kind': 'ActionEvent',
+          'source': 'agent',
+          'tool_call_id': 'call-same',
+          'thought': [
+            {'type': 'text', 'text': 'I will check the tests.'},
+          ],
+          'reasoning_content': 'I will check the tests.',
+          'tool_name': 'terminal',
+          'action': {'kind': 'ExecuteBashAction', 'command': 'flutter test'},
+        }),
+        _event({
+          'id': 'obs-same',
+          'kind': 'ObservationEvent',
+          'source': 'environment',
+          'action_id': 'action-same',
+          'tool_call_id': 'call-same',
+          'observation': {
+            'content': [
+              {'type': 'text', 'text': 'ok'},
+            ],
+          },
+        }),
+      ]);
+
+      expect(items.map((item) => item.kind), [
+        HandoffItemKind.assistant,
+        HandoffItemKind.action,
+      ]);
+      expect(items.first.text, 'I will check the tests.');
+      expect(items.last.running, isFalse);
+    });
+
+    test('assistant messages remain between tool calls', () {
+      final items = provider.debugMapEvents([
+        _event({
+          'id': 'message-a',
+          'kind': 'MessageEvent',
+          'source': 'agent',
+          'llm_message': {
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'I will run the tests first.'},
+            ],
+          },
+        }),
+        _event({
+          'id': 'action-a',
+          'kind': 'ActionEvent',
+          'source': 'agent',
+          'tool_call_id': 'call-a',
+          'tool_name': 'terminal',
+          'action': {'kind': 'ExecuteBashAction', 'command': 'flutter test'},
+        }),
+        _event({
+          'id': 'obs-a',
+          'kind': 'ObservationEvent',
+          'source': 'environment',
+          'action_id': 'action-a',
+          'tool_call_id': 'call-a',
+          'observation': {
+            'content': [
+              {'type': 'text', 'text': 'ok'},
+            ],
+          },
+        }),
+        _event({
+          'id': 'message-b',
+          'kind': 'MessageEvent',
+          'source': 'agent',
+          'llm_message': {
+            'role': 'assistant',
+            'content': [
+              {'type': 'text', 'text': 'The tests pass.'},
+            ],
+          },
+        }),
+      ]);
+
+      expect(
+        items
+            .where((item) => item.kind == HandoffItemKind.assistant)
+            .map((item) => item.text),
+        ['I will run the tests first.', 'The tests pass.'],
+      );
+    });
+
     test('finish actions render the final answer outside the tool list', () {
       final items = provider.debugMapEvents([
         _event({
@@ -123,10 +217,7 @@ void main() {
           'source': 'agent',
           'tool_call_id': 'call-finish',
           'reasoning_content': 'The task is complete.',
-          'action': {
-            'kind': 'FinishAction',
-            'message': 'Everything is done.',
-          },
+          'action': {'kind': 'FinishAction', 'message': 'Everything is done.'},
         }),
         _event({
           'id': 'obs-finish',
@@ -134,7 +225,11 @@ void main() {
           'source': 'environment',
           'action_id': 'finish-1',
           'tool_call_id': 'call-finish',
-          'observation': {'content': [{'type': 'text', 'text': 'finished'}]},
+          'observation': {
+            'content': [
+              {'type': 'text', 'text': 'finished'},
+            ],
+          },
         }),
       ]);
 
