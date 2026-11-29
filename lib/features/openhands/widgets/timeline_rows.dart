@@ -32,15 +32,9 @@ class _OpenHandsThinkingRowState extends State<OpenHandsThinkingRow> {
 
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 220),
+      duration: Duration.zero,
       curve: Curves.easeOutCubic,
-      builder: (context, value, child) => Opacity(
-        opacity: value,
-        child: Transform.translate(
-          offset: Offset(0, 5 * (1 - value)),
-          child: child,
-        ),
-      ),
+      builder: (context, value, child) => child!,
       child: Padding(
         padding: widget.padding,
         child: Material(
@@ -384,15 +378,9 @@ class _OpenHandsToolRowState extends State<OpenHandsToolRow> {
 
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 220),
+      duration: Duration.zero,
       curve: Curves.easeOutCubic,
-      builder: (context, value, child) => Opacity(
-        opacity: value,
-        child: Transform.translate(
-          offset: Offset(0, 6 * (1 - value)),
-          child: child,
-        ),
-      ),
+      builder: (context, value, child) => child!,
       child: Padding(
         padding: widget.padding,
         child: Material(
@@ -748,15 +736,9 @@ class _OpenHandsWorkedGroupState extends State<OpenHandsWorkedGroup> {
 
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 220),
+      duration: Duration.zero,
       curve: Curves.easeOutCubic,
-      builder: (context, value, child) => Opacity(
-        opacity: value,
-        child: Transform.translate(
-          offset: Offset(0, 5 * (1 - value)),
-          child: child,
-        ),
-      ),
+      builder: (context, value, child) => child!,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Material(

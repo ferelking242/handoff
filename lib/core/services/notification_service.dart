@@ -68,6 +68,25 @@ class NotificationService {
     playSound: true,
   );
 
+  static const AndroidNotificationChannel _syncChannel =
+      AndroidNotificationChannel(
+        'handoff_sync_v1',
+        'Handoff history sync',
+        description: 'Background conversation history download progress',
+        importance: Importance.low,
+        playSound: false,
+        enableVibration: false,
+        showBadge: false,
+      );
+
+  static const String _syncGroupKey = 'handoff.sync';
+  static const int _syncSummaryNotificationId = 9999;
+  static const int _syncNotificationIdBase = 1;
+  static const int _syncNotificationIdRange = 9998;
+  static final Map<String, double> _syncShownProgress = <String, double>{};
+  static final Set<int> _syncShownIds = <int>{};
+  static Timer? _syncDismissTimer;
+
   static Stream<String> get conversationTaps =>
       _conversationTapController.stream;
 
@@ -122,6 +141,7 @@ class NotificationService {
         >();
     if (android != null) {
       await android.createNotificationChannel(_channel);
+      await android.createNotificationChannel(_syncChannel);
       // Runtime notification permission (Android 13+) should be requested by app UI if needed
     }
     _inited = true;
@@ -243,6 +263,209 @@ class NotificationService {
       ),
       payload: '$_openHandsPayloadPrefix$conversationId',
     );
+  }
+
+  static int _syncChildId(String conversationId) {
+    var hash = 0x811c9dc5;
+    for (final byte in utf8.encode('openhands-sync-$conversationId')) {
+      hash = ((hash ^ byte) * 0x01000193) & 0x7fffffff;
+    }
+    return _syncNotificationIdBase + (hash % _syncNotificationIdRange);
+  }
+
+  /// Shows one grouped notification: a summary plus one child per
+  /// conversation. The summary is the only thing the user sees collapsed.
+  static Future<void> showOpenHandsSyncProgress({
+    required int total,
+    required int completed,
+    required Map<String, double> progress,
+    required Map<String, String> titles,
+    String? error,
+    bool finished = false,
+  }) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    await ensureInitialized();
+    _syncDismissTimer?.cancel();
+    _syncDismissTimer = null;
+
+    if (finished) {
+      final ids = _syncShownIds.toList(growable: false);
+      _syncShownIds.clear();
+      _syncShownProgress.clear();
+      for (final id in ids) {
+        await _plugin.cancel(id);
+      }
+      final title = error == null
+          ? 'History up to date'
+          : 'History sync failed';
+      final body = error ?? '$completed/$total conversations ready';
+      await _plugin.show(
+        _syncSummaryNotificationId,
+        title,
+        body,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _syncChannel.id,
+            _syncChannel.name,
+            channelDescription: _syncChannel.description,
+            importance: Importance.low,
+            priority: Priority.low,
+            playSound: false,
+            enableVibration: false,
+            showWhen: false,
+            onlyAlertOnce: true,
+            autoCancel: true,
+            groupKey: _syncGroupKey,
+            setAsGroupSummary: true,
+            groupAlertBehavior: GroupAlertBehavior.children,
+            styleInformation: BigTextStyleInformation(body),
+          ),
+          iOS: const DarwinNotificationDetails(
+            presentAlert: false,
+            presentSound: false,
+            threadIdentifier: 'handoff.sync',
+          ),
+        ),
+        payload: 'handoff-sync',
+      );
+      _syncDismissTimer = Timer(const Duration(seconds: 8), () {
+        unawaited(_plugin.cancel(_syncSummaryNotificationId));
+      });
+      return;
+    }
+
+    final entries = progress.entries.toList(growable: false);
+    final activeIds = <int>{};
+    final pendingShows = <Future<void>>[];
+    for (final entry in entries) {
+      final id = _syncChildId(entry.key);
+      activeIds.add(id);
+      final value = entry.value.clamp(0.0, 1.0).toDouble();
+      final previous = _syncShownProgress[entry.key];
+      final changed =
+          previous == null ||
+          (value - previous).abs() >= 0.01 ||
+          !_syncShownIds.contains(id);
+      if (!changed) continue;
+      _syncShownProgress[entry.key] = value;
+      _syncShownIds.add(id);
+      final pct = (value * 100).round();
+      final rawTitle = titles[entry.key]?.trim() ?? '';
+      final title = rawTitle.isEmpty ? 'Conversation' : rawTitle;
+      pendingShows.add(
+        _plugin.show(
+          id,
+          title,
+          error == null ? 'History $pct%' : 'History $pct% · retrying',
+          NotificationDetails(
+            android: AndroidNotificationDetails(
+              _syncChannel.id,
+              _syncChannel.name,
+              channelDescription: _syncChannel.description,
+              importance: Importance.low,
+              priority: Priority.low,
+              playSound: false,
+              enableVibration: false,
+              showWhen: false,
+              onlyAlertOnce: true,
+              ongoing: true,
+              autoCancel: false,
+              groupKey: _syncGroupKey,
+              groupAlertBehavior: GroupAlertBehavior.children,
+              showProgress: true,
+              maxProgress: 100,
+              progress: pct,
+              indeterminate: false,
+              styleInformation: BigTextStyleInformation(
+                '$title\nHistory $pct%',
+              ),
+            ),
+            iOS: const DarwinNotificationDetails(
+              presentAlert: false,
+              presentSound: false,
+              threadIdentifier: 'handoff.sync',
+            ),
+          ),
+          payload: 'handoff-sync',
+        ),
+      );
+    }
+    for (final id in _syncShownIds.toList(growable: false)) {
+      if (activeIds.contains(id)) continue;
+      _syncShownIds.remove(id);
+      pendingShows.add(_plugin.cancel(id));
+    }
+    if (pendingShows.isNotEmpty) await Future.wait(pendingShows);
+
+    final pct = total == 0 ? 0 : ((completed / total) * 100).round();
+    final lines = <String>[
+      for (final entry in entries.take(5))
+        '${titles[entry.key]?.trim().isNotEmpty == true ? titles[entry.key] : 'Conversation'} · '
+            '${(entry.value.clamp(0.0, 1.0) * 100).round()}%',
+      if (entries.length > 5) '+${entries.length - 5} more',
+    ];
+    final summary = error ?? '$completed/$total conversations · $pct%';
+    await _plugin.show(
+      _syncSummaryNotificationId,
+      'Handoff history',
+      summary,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _syncChannel.id,
+          _syncChannel.name,
+          channelDescription: _syncChannel.description,
+          importance: Importance.low,
+          priority: Priority.low,
+          playSound: false,
+          enableVibration: false,
+          showWhen: false,
+          onlyAlertOnce: true,
+          ongoing: true,
+          autoCancel: false,
+          groupKey: _syncGroupKey,
+          setAsGroupSummary: true,
+          groupAlertBehavior: GroupAlertBehavior.children,
+          showProgress: true,
+          maxProgress: 100,
+          progress: pct,
+          indeterminate: false,
+          styleInformation: InboxStyleInformation(
+            lines,
+            contentTitle: 'Handoff history',
+            summaryText: summary,
+          ),
+        ),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: false,
+          presentSound: false,
+          threadIdentifier: 'handoff.sync',
+        ),
+      ),
+      payload: 'handoff-sync',
+    );
+  }
+
+  /// Clears a group left behind by a previous process, then resets the cache.
+  static Future<void> resetOpenHandsSyncNotifications() async {
+    if (!Platform.isAndroid) return;
+    _syncDismissTimer?.cancel();
+    _syncDismissTimer = null;
+    await ensureInitialized();
+    try {
+      final active = await _plugin.getActiveNotifications();
+      for (final notification in active) {
+        final id = notification.id;
+        if (id != null &&
+            id >= _syncNotificationIdBase &&
+            id <= _syncSummaryNotificationId) {
+          await _plugin.cancel(id);
+        }
+      }
+    } catch (_) {
+      // The plugin may not expose active notifications on every ROM.
+    }
+    _syncShownIds.clear();
+    _syncShownProgress.clear();
   }
 
   @visibleForTesting

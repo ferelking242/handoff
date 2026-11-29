@@ -171,26 +171,50 @@ class HandoffTimelineSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final rows = (constraints.maxHeight / 92).ceil().clamp(6, 16);
+        return ListView.builder(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
+          itemCount: rows,
+          itemBuilder: (context, index) => _SkeletonRow(index: index),
+        );
+      },
+    );
+  }
+}
+
+class _SkeletonRow extends StatelessWidget {
+  const _SkeletonRow({required this.index});
+
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ListView(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
-      children: [
-        Align(
+    final width = MediaQuery.sizeOf(context).width - 32;
+    final variant = index % 5;
+    if (variant == 0) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Align(
           alignment: Alignment.centerRight,
-          child: HandoffShimmerBox(width: 210, height: 44, radius: 18),
+          child: HandoffShimmerBox(
+            width: width * (index.isEven ? 0.62 : 0.74),
+            height: index.isEven ? 42 : 54,
+            radius: 18,
+          ),
         ),
-        const SizedBox(height: 18),
-        HandoffShimmerBox(width: 250, height: 10, radius: 5),
-        const SizedBox(height: 8),
-        HandoffShimmerBox(width: 300, height: 10, radius: 5),
-        const SizedBox(height: 8),
-        HandoffShimmerBox(width: 190, height: 10, radius: 5),
-        const SizedBox(height: 18),
-        Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      );
+    }
+    if (variant == 2 || variant == 4) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.38),
             borderRadius: BorderRadius.circular(14),
           ),
           child: Column(
@@ -198,21 +222,27 @@ class HandoffTimelineSkeleton extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  const HandoffShimmerBox(width: 14, height: 14, radius: 7),
+                  const HandoffShimmerBox(width: 15, height: 15, radius: 7),
                   const SizedBox(width: 8),
                   HandoffShimmerBox(
-                    width: 150,
+                    width: width * (variant == 2 ? 0.46 : 0.34),
                     height: 10,
                     radius: 5,
-                    baseColor: scheme.onSurface.withValues(alpha: 0.10),
                   ),
                   const Spacer(),
-                  const HandoffShimmerBox(width: 34, height: 9, radius: 4),
+                  const HandoffShimmerBox(width: 30, height: 8, radius: 4),
                 ],
               ),
               const SizedBox(height: 10),
               HandoffShimmerBox(
-                width: 230,
+                width: width * 0.82,
+                height: 8,
+                radius: 4,
+                baseColor: scheme.onSurface.withValues(alpha: 0.06),
+              ),
+              const SizedBox(height: 7),
+              HandoffShimmerBox(
+                width: width * (variant == 2 ? 0.58 : 0.72),
                 height: 8,
                 radius: 4,
                 baseColor: scheme.onSurface.withValues(alpha: 0.06),
@@ -220,22 +250,30 @@ class HandoffTimelineSkeleton extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 18),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: HandoffShimmerBox(width: 270, height: 10, radius: 5),
-        ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: HandoffShimmerBox(width: 220, height: 10, radius: 5),
-        ),
-        const SizedBox(height: 18),
-        Align(
-          alignment: Alignment.centerRight,
-          child: HandoffShimmerBox(width: 160, height: 38, radius: 16),
-        ),
-      ],
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          HandoffShimmerBox(
+            width: width * (index.isEven ? 0.92 : 0.78),
+            height: 10,
+            radius: 5,
+          ),
+          const SizedBox(height: 8),
+          HandoffShimmerBox(
+            width: width * (index.isEven ? 0.84 : 0.66),
+            height: 10,
+            radius: 5,
+          ),
+          if (index % 3 == 1) ...[
+            const SizedBox(height: 8),
+            HandoffShimmerBox(width: width * 0.54, height: 10, radius: 5),
+          ],
+        ],
+      ),
     );
   }
 }

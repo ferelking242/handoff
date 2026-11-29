@@ -115,6 +115,9 @@ class OpenHandsProvider extends ChangeNotifier {
   String? _historySyncError;
   DateTime? _historySyncLastAt;
   final Map<String, double> _conversationSyncProgress = {};
+  final Set<String> _conversationWakePending = <String>{};
+  DateTime _lastSyncNotifyAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _syncNotifyActive = false;
   final Map<String, String> _conversationSyncErrors = {};
   final Map<String, DateTime?> _syncedUpdatedAt = {};
   Timer? _historySyncTimer;
@@ -468,6 +471,9 @@ class OpenHandsProvider extends ChangeNotifier {
     _historySyncError = null;
     _historySyncLastAt = null;
     _conversationSyncProgress.clear();
+    _conversationWakePending.clear();
+    _syncNotifyActive = false;
+    unawaited(NotificationService.resetOpenHandsSyncNotifications());
     _conversationSyncErrors.clear();
     _syncedUpdatedAt.clear();
     _deviceNotice = null;
@@ -681,6 +687,7 @@ class OpenHandsProvider extends ChangeNotifier {
             (conversation) =>
                 _syncedUpdatedAt[conversation.id] != conversation.updatedAt ||
                 _conversationSyncErrors.containsKey(conversation.id) ||
+                _conversationWakePending.contains(conversation.id) ||
                 !_conversationSyncProgress.containsKey(conversation.id),
           )
           .toList(growable: false);
@@ -697,6 +704,8 @@ class OpenHandsProvider extends ChangeNotifier {
       for (final conversation in queue) {
         _conversationSyncProgress[conversation.id] = 0.01;
       }
+      _syncNotifyActive = queue.isNotEmpty;
+      if (_syncNotifyActive) _publishSyncNotification(force: true);
       notifyListeners();
       final workerCount = queue.length < 24 ? queue.length : 24;
       Future<void> worker() async {
@@ -704,6 +713,7 @@ class OpenHandsProvider extends ChangeNotifier {
           final conversation = queue.removeAt(0);
           await _syncConversationHistory(conversation);
           _historySyncCompleted++;
+          _publishSyncNotification();
           notifyListeners();
         }
       }
@@ -719,8 +729,13 @@ class OpenHandsProvider extends ChangeNotifier {
         return;
       }
       _historySyncError = _describeError(error);
+      _syncNotifyActive = true;
     } finally {
       _historySyncRunning = false;
+      if (_syncNotifyActive) {
+        _publishSyncNotification(force: true, finished: true);
+      }
+      _syncNotifyActive = false;
       notifyListeners();
     }
   }
@@ -732,6 +747,7 @@ class OpenHandsProvider extends ChangeNotifier {
     _conversationSyncProgress[id] = 0.2;
     _conversationSyncErrors.remove(id);
     notifyListeners();
+    _publishSyncNotification();
 
     CachedConversationHistory cached;
     try {
@@ -742,9 +758,32 @@ class OpenHandsProvider extends ChangeNotifier {
     _keepAliveSeq[id] = cached.lastSeq ?? -1;
 
     var current = conversation;
-    if (current.isPaused || !current.canStream) {
+    final needsWake = current.isPaused || !current.canStream;
+    if (needsWake && !current.isFinished && !current.hasError) {
       final woke = await _wakeForSync(current);
       if (woke != null) current = woke;
+    }
+
+    if (cached.complete) {
+      // History is already on disk. Re-downloading it over REST on every
+      // refresh is what made the sync look like it never finished. The socket
+      // only replays events after lastSeq and keeps the cache current.
+      _syncedUpdatedAt[id] = current.updatedAt;
+      _conversationSyncProgress[id] = 1;
+      _conversationSyncErrors.remove(id);
+      _replaceInList(current);
+      _ensureKeepAlive(current);
+      if ((!current.isPaused && current.canStream) ||
+          current.isFinished ||
+          current.hasError) {
+        _conversationWakePending.remove(id);
+      } else if (current.canResume) {
+        _conversationWakePending.add(id);
+      }
+      if (cached.events.isNotEmpty) {
+        _maybeNotifyTerminal(current, cached.events.last);
+      }
+      return;
     }
 
     if (!current.canStream) {
@@ -752,6 +791,9 @@ class OpenHandsProvider extends ChangeNotifier {
       _conversationSyncErrors[id] = cached.isEmpty
           ? 'Sandbox asleep. Open it in OpenHands to download history.'
           : 'Sandbox asleep. Cached history is shown until it wakes.';
+      if (current.canResume && !current.isFinished && !current.hasError) {
+        _conversationWakePending.add(id);
+      }
       return;
     }
 
@@ -777,19 +819,30 @@ class OpenHandsProvider extends ChangeNotifier {
           pageId = next;
           _conversationSyncProgress[id] = 0.65;
           notifyListeners();
+          _publishSyncNotification();
           if (all.length >= 20000) break;
         }
+        var snapshotCached = true;
         try {
           await _cache.writeSnapshot(id, all);
         } catch (_) {
-          // The live cache still has the previous snapshot.
+          // The live cache still has the previous snapshot, but the next pass
+          // must try again instead of treating this conversation as complete.
+          snapshotCached = false;
         }
         _syncedUpdatedAt[id] = current.updatedAt;
         _conversationSyncProgress[id] = 1;
-        _conversationSyncErrors.remove(id);
+        if (snapshotCached) {
+          _conversationSyncErrors.remove(id);
+        } else {
+          _conversationSyncErrors[id] =
+              'History loaded, but the local cache could not be written.';
+        }
+        _conversationWakePending.remove(id);
         _replaceInList(current);
         _ensureKeepAlive(current);
         if (all.isNotEmpty) _maybeNotifyTerminal(current, all.last);
+        _publishSyncNotification();
         return;
       } catch (error) {
         lastError = error;
@@ -799,6 +852,39 @@ class OpenHandsProvider extends ChangeNotifier {
     }
     _conversationSyncProgress[id] = 1;
     _conversationSyncErrors[id] = _describeError(lastError!);
+    _publishSyncNotification();
+  }
+
+  void _publishSyncNotification({bool force = false, bool finished = false}) {
+    if (!_syncNotifyActive) return;
+    if (kIsWeb) return;
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    if (_historySyncTotal == 0 && _historySyncError == null && !finished) {
+      return;
+    }
+    final now = DateTime.now();
+    if (!force &&
+        now.difference(_lastSyncNotifyAt) < const Duration(milliseconds: 600)) {
+      return;
+    }
+    _lastSyncNotifyAt = now;
+    final titles = <String, String>{
+      for (final conversation in _conversations)
+        conversation.id: conversation.displayTitle,
+    };
+    unawaited(
+      NotificationService.showOpenHandsSyncProgress(
+        total: _historySyncTotal,
+        completed: _historySyncCompleted,
+        progress: Map<String, double>.of(_conversationSyncProgress),
+        titles: titles,
+        error: _historySyncError,
+        finished: finished,
+      ),
+    );
   }
 
   bool _isRetryableSyncError(Object error) {
@@ -842,7 +928,8 @@ class OpenHandsProvider extends ChangeNotifier {
 
   void _ensureKeepAlive(OpenHandsConversation conversation) {
     if (!isSignedIn || !_networkAvailable) return;
-    if (!conversation.canStream || conversation.id == _active?.id) return;
+    if (!conversation.canStream || conversation.isPaused) return;
+    if (conversation.id == _active?.id) return;
     if (_keepAliveSockets.containsKey(conversation.id)) return;
     _openKeepAliveSocket(conversation);
   }
@@ -854,7 +941,9 @@ class OpenHandsProvider extends ChangeNotifier {
     }
     final wanted = {
       for (final conversation in conversations)
-        if (conversation.canStream && conversation.id != _active?.id)
+        if (conversation.canStream &&
+            !conversation.isPaused &&
+            conversation.id != _active?.id)
           conversation.id: conversation,
     };
     for (final id in _keepAliveSockets.keys.toList(growable: false)) {
@@ -1030,19 +1119,11 @@ class OpenHandsProvider extends ChangeNotifier {
     _timelineLoading = cached.isEmpty;
     _rebuildTimeline();
     notifyListeners();
-    if (cached.isEmpty) {
-      Timer(const Duration(milliseconds: 1200), () {
-        if (generation == _socketGeneration && _timelineLoading) {
-          _timelineLoading = false;
-          notifyListeners();
-        }
-      });
-    }
 
     if (conversation.canStream) {
       _connectSocket(conversation, generation);
     }
-    if (!cached.isEmpty) {
+    if (!cached.isEmpty && !cached.complete) {
       unawaited(_loadAllEvents(conversation, generation));
     }
     unawaited(_refreshActiveConversation(conversation, generation));
@@ -1080,7 +1161,10 @@ class OpenHandsProvider extends ChangeNotifier {
         return;
       }
       // A cached conversation stays usable even when the sandbox is asleep.
-      if (_events.isEmpty) _timelineError = _describeError(error);
+      if (_events.isEmpty) {
+        _timelineError = _describeError(error);
+        _timelineLoading = false;
+      }
       notifyListeners();
     }
   }
@@ -1198,6 +1282,7 @@ class OpenHandsProvider extends ChangeNotifier {
         ..addAll(all);
       _sortEvents();
       _historyLoaded = true;
+      _timelineLoading = false;
       try {
         await _cache.writeSnapshot(conversation.id, _events);
       } catch (_) {
@@ -1208,6 +1293,7 @@ class OpenHandsProvider extends ChangeNotifier {
     } catch (error) {
       if (generation != _socketGeneration) return;
       _timelineError = _describeError(error);
+      _timelineLoading = false;
       notifyListeners();
     } finally {
       _historyLoading = false;
@@ -1219,6 +1305,7 @@ class OpenHandsProvider extends ChangeNotifier {
     if (!conversation.canStream) {
       _timelineError =
           'This conversation has no live sandbox. Wake it in OpenHands first.';
+      _timelineLoading = false;
       notifyListeners();
       return;
     }

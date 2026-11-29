@@ -7,10 +7,18 @@ import 'package:path_provider/path_provider.dart';
 import '../models/openhands_models.dart';
 
 class CachedConversationHistory {
-  const CachedConversationHistory({this.events = const [], this.lastSeq});
+  const CachedConversationHistory({
+    this.events = const [],
+    this.lastSeq,
+    this.complete = false,
+  });
 
   final List<OpenHandsEvent> events;
   final int? lastSeq;
+
+  /// A completed REST snapshot is the signal that the one-time history
+  /// download is done. Without it every launch would page the whole log again.
+  final bool complete;
 
   bool get isEmpty => events.isEmpty;
 }
@@ -55,6 +63,13 @@ class OpenHandsCache {
     return File(p.join(directory.path, _fileName(conversationId)));
   }
 
+  Future<File> _completeFile(String conversationId) async {
+    final directory = await _directory();
+    return File(
+      p.join(directory.path, '${_fileName(conversationId)}.complete'),
+    );
+  }
+
   Future<CachedConversationHistory> read(String conversationId) async {
     final file = await _file(conversationId);
     if (!await file.exists()) return const CachedConversationHistory();
@@ -85,9 +100,11 @@ class OpenHandsCache {
       }
     }
     _knownIds[conversationId] = byId.keys.toSet();
+    final completeFile = await _completeFile(conversationId);
     return CachedConversationHistory(
       events: byId.values.toList(growable: false),
       lastSeq: lastSeq,
+      complete: await completeFile.exists(),
     );
   }
 
@@ -102,6 +119,7 @@ class OpenHandsCache {
       buffer.writeln(jsonEncode({'event': event.raw}));
     }
     await file.writeAsString(buffer.toString(), flush: true);
+    await (await _completeFile(conversationId)).writeAsString('', flush: true);
   }
 
   Future<void> append(
@@ -123,5 +141,7 @@ class OpenHandsCache {
     _knownIds.remove(conversationId);
     final file = await _file(conversationId);
     if (await file.exists()) await file.delete();
+    final completeFile = await _completeFile(conversationId);
+    if (await completeFile.exists()) await completeFile.delete();
   }
 }

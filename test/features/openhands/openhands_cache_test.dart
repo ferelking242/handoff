@@ -31,6 +31,7 @@ void main() {
     final history = await cache.read('conversation');
     expect(history.events.map((event) => event.id), ['one', 'two', 'three']);
     expect(history.lastSeq, 4);
+    expect(history.complete, isTrue);
     expect(File('${root.path}/conversation.jsonl').readAsLinesSync().length, 3);
   });
 
@@ -45,5 +46,7 @@ void main() {
     final second = await cache.read('second');
     expect(first.events.map((event) => event.id), ['one', 'three']);
     expect(second.events.map((event) => event.id), ['two', 'four']);
+    expect(first.complete, isTrue);
+    expect(second.complete, isTrue);
   });
 }

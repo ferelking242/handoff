@@ -105,6 +105,7 @@ class _OpenHandsHomePageState extends State<OpenHandsHomePage>
       unawaited(provider.retryConversationById(id));
     });
     unawaited(OpenHandsBackgroundKeeper.start());
+    unawaited(NotificationService.resetOpenHandsSyncNotifications());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = context.read<OpenHandsProvider>();
       if (provider.conversations.isEmpty) {

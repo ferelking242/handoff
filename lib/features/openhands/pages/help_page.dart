@@ -113,7 +113,7 @@ class OpenHandsHelpPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Handoff downloads every conversation history in parallel. Each conversation shows its own percentage circle while its history downloads, and the banner shows the overall count. After the first pass, all conversations are refreshed every minute and kept live over their own sockets, so new agent output arrives without reopening them.',
+                  'Handoff downloads every conversation history once, in parallel. Each conversation shows its own percentage circle while its history downloads, and the banner shows the overall count. Android also shows one grouped notification with a child for each conversation. After that first pass, live sockets keep every conversation current, so the app never pages the whole history again.',
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.45,
@@ -122,7 +122,7 @@ class OpenHandsHelpPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Paused sandboxes are woken automatically when possible. If the sandbox cannot start, Handoff keeps showing its cached history and retries every 30 seconds. The background service and battery exemption keep this running while the screen is off.',
+                  'Paused sandboxes are woken automatically when possible. If the sandbox cannot start, Handoff keeps showing its cached history and retries every 30 seconds. The background service and battery exemption keep this running while the screen is off; the Guard does the same when the phone is disconnected.',
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.45,

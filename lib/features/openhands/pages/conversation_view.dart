@@ -32,6 +32,7 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
   int _lastItemCount = 0;
   bool _atBottom = true;
   bool _atTop = true;
+  String? _activeId;
 
   @override
   void initState() {
@@ -51,8 +52,9 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final position = _scrollController.position;
-    final atBottom = position.pixels >= position.maxScrollExtent - 80;
-    final atTop = position.pixels <= 80;
+    // The list is reversed, so offset 0 is the newest message at the bottom.
+    final atBottom = position.pixels <= 80;
+    final atTop = position.pixels >= position.maxScrollExtent - 80;
     if (atBottom != _atBottom || atTop != _atTop) {
       setState(() {
         _atBottom = atBottom;
@@ -64,7 +66,7 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
   void _scrollToTop() {
     if (!_scrollController.hasClients) return;
     _scrollController.animateTo(
-      0,
+      _scrollController.position.maxScrollExtent,
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
     );
@@ -72,15 +74,14 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
 
   void _scrollToBottom({bool animate = true}) {
     if (!_scrollController.hasClients) return;
-    final target = _scrollController.position.maxScrollExtent;
     if (animate) {
       _scrollController.animateTo(
-        target,
-        duration: const Duration(milliseconds: 260),
+        0,
+        duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
       );
     } else {
-      _scrollController.jumpTo(target);
+      _scrollController.jumpTo(0);
     }
   }
 
@@ -145,11 +146,22 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
     final groups = _groupTimeline(timeline);
     final scheme = Theme.of(context).colorScheme;
 
-    if (timeline.length != _lastItemCount) {
+    final activeId = provider.active?.id;
+    if (activeId != _activeId) {
+      _activeId = activeId;
+      _lastItemCount = timeline.length;
+      _atBottom = true;
+      _atTop = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _scrollToBottom(animate: false);
+      });
+    } else if (timeline.length != _lastItemCount) {
       final grew = timeline.length > _lastItemCount;
       _lastItemCount = timeline.length;
       if (grew && _atBottom) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _scrollToBottom(animate: false);
+        });
       }
     }
 
@@ -173,10 +185,11 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
                   ? _EmptyConversation(provider: provider)
                   : ListView.builder(
                       controller: _scrollController,
+                      reverse: true,
                       padding: const EdgeInsets.only(top: 8, bottom: 8),
                       itemCount: groups.length,
                       itemBuilder: (context, index) {
-                        final group = groups[index];
+                        final group = groups[groups.length - 1 - index];
                         if (group.items.length > 1) {
                           return OpenHandsWorkedGroup(
                             key: ValueKey(
