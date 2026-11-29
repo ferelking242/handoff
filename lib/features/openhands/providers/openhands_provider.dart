@@ -1683,6 +1683,7 @@ class OpenHandsProvider extends ChangeNotifier {
   List<HandoffTimelineItem> _mapEvents(List<OpenHandsEvent> events) {
     final items = <HandoffTimelineItem>[];
     final actionIndex = <String, int>{};
+    final acpIndex = <String, int>{};
     final skippedActions = <String>{};
 
     for (final event in events) {
@@ -1695,6 +1696,9 @@ class OpenHandsProvider extends ChangeNotifier {
           var text = contentToText(
             message is Map ? message['content'] : message,
           );
+          if (role == 'assistant' && text.trim().isEmpty) {
+            text = contentToText(event.raw['extended_content']);
+          }
           if (role == 'system' || role == 'tool') continue;
           var reasoning = role == 'assistant'
               ? reasoningToText(
@@ -1874,6 +1878,108 @@ class OpenHandsProvider extends ChangeNotifier {
               ),
             );
           }
+        case 'ACPToolCallEvent':
+          final status = (event.raw['status'] ?? '').toString().toLowerCase();
+          final running =
+              status.isEmpty || status == 'pending' || status == 'in_progress';
+          final title = (event.raw['title'] ?? '').toString().trim();
+          final toolKind = (event.raw['tool_kind'] ?? 'acp').toString();
+          final rawInput = event.raw['raw_input'];
+          final arguments = rawInput is Map
+              ? rawInput.cast<String, dynamic>()
+              : <String, dynamic>{};
+          final output = <String>[
+            contentToText(event.raw['raw_output']).trim(),
+            contentToText(event.raw['content']).trim(),
+          ].where((value) => value.isNotEmpty).join('\n\n');
+          final key = event.toolCallId.isNotEmpty ? event.toolCallId : event.id;
+          final existing = acpIndex[key];
+          if (existing != null && existing < items.length) {
+            final item = items[existing];
+            item.running = running;
+            if (!running) item.finishedAt = event.timestamp;
+            if (output.isNotEmpty) {
+              item.result = item.result.trim().isEmpty
+                  ? output
+                  : '${item.result}\n\n$output';
+            }
+          } else {
+            acpIndex[key] = items.length;
+            items.add(
+              HandoffTimelineItem(
+                id: event.id,
+                kind: HandoffItemKind.action,
+                title: title.isEmpty ? 'Sub-agent tool' : title,
+                toolName: toolKind,
+                arguments: arguments,
+                text: describeAction(arguments),
+                result: output,
+                running: running,
+                at: event.timestamp,
+                finishedAt: running ? null : event.timestamp,
+                actionId: event.id,
+              ),
+            );
+          }
+        case 'HookExecutionEvent':
+          final hookType = (event.raw['hook_event_type'] ?? 'Hook').toString();
+          final blocked = event.raw['blocked'] == true;
+          final success = event.raw['success'] == true && !blocked;
+          final details = <String>[
+            if (blocked) 'Blocked',
+            if ((event.raw['reason'] ?? '').toString().trim().isNotEmpty)
+              (event.raw['reason'] ?? '').toString().trim(),
+            if ((event.raw['stdout'] ?? '').toString().trim().isNotEmpty)
+              (event.raw['stdout'] ?? '').toString().trim(),
+            if ((event.raw['stderr'] ?? '').toString().trim().isNotEmpty)
+              (event.raw['stderr'] ?? '').toString().trim(),
+            if ((event.raw['error'] ?? '').toString().trim().isNotEmpty)
+              (event.raw['error'] ?? '').toString().trim(),
+            if ((event.raw['additional_context'] ?? '')
+                .toString()
+                .trim()
+                .isNotEmpty)
+              (event.raw['additional_context'] ?? '').toString().trim(),
+          ].join('\n\n');
+          items.add(
+            HandoffTimelineItem(
+              id: event.id,
+              kind: HandoffItemKind.action,
+              title: 'Hook · $hookType',
+              toolName: 'hook',
+              text: (event.raw['hook_command'] ?? '').toString(),
+              result: success ? details : 'Error\n\n$details',
+              running: false,
+              at: event.timestamp,
+              finishedAt: event.timestamp,
+            ),
+          );
+        case 'UserRejectObservation':
+          final reason = (event.raw['rejection_reason'] ?? '')
+              .toString()
+              .trim();
+          items.add(
+            HandoffTimelineItem(
+              id: event.id,
+              kind: HandoffItemKind.notice,
+              text: reason.isEmpty
+                  ? 'Action rejected.'
+                  : 'Action rejected: $reason',
+              at: event.timestamp,
+            ),
+          );
+        case 'CondensationSummaryEvent':
+          final summary = (event.raw['summary'] ?? '').toString().trim();
+          if (summary.isNotEmpty) {
+            items.add(
+              HandoffTimelineItem(
+                id: event.id,
+                kind: HandoffItemKind.notice,
+                text: 'Context condensed:\n$summary',
+                at: event.timestamp,
+              ),
+            );
+          }
         case 'AgentErrorEvent':
         case 'ErrorEvent':
         case 'ConversationErrorEvent':
@@ -1909,7 +2015,22 @@ class OpenHandsProvider extends ChangeNotifier {
             ),
           );
         default:
-          break;
+          final detail =
+              event.raw['error'] ??
+              event.raw['detail'] ??
+              event.raw['message'] ??
+              event.raw['summary'];
+          if (detail == null) break;
+          final text = contentToText(detail).trim();
+          if (text.isEmpty) break;
+          items.add(
+            HandoffTimelineItem(
+              id: event.id,
+              kind: HandoffItemKind.notice,
+              text: text,
+              at: event.timestamp,
+            ),
+          );
       }
     }
     final busy = _active?.isRunning ?? false;

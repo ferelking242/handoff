@@ -81,7 +81,8 @@ class _OpenHandsThinkingRowState extends State<OpenHandsThinkingRow> {
                                 ),
                               ),
                       ),
-                      if (duration != null) ...[
+                      if (duration != null &&
+                          duration.inMilliseconds >= 500) ...[
                         Text(
                           _formatDuration(duration),
                           style: TextStyle(
@@ -130,6 +131,221 @@ class _OpenHandsThinkingRowState extends State<OpenHandsThinkingRow> {
   }
 }
 
+class OpenHandsTaskListRow extends StatefulWidget {
+  const OpenHandsTaskListRow({
+    super.key,
+    required this.item,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+  });
+
+  final HandoffTimelineItem item;
+  final EdgeInsets padding;
+
+  @override
+  State<OpenHandsTaskListRow> createState() => _OpenHandsTaskListRowState();
+}
+
+class _OpenHandsTaskListRowState extends State<OpenHandsTaskListRow> {
+  bool _expanded = true;
+
+  HandoffTimelineItem get item => widget.item;
+
+  List<Map<String, dynamic>> _tasks() {
+    final raw = item.arguments['task_list'];
+    if (raw is! List) return <Map<String, dynamic>>[];
+    return raw
+        .whereType<Map>()
+        .map((entry) => entry.cast<String, dynamic>())
+        .toList(growable: false);
+  }
+
+  String _status(Map<String, dynamic> task) =>
+      (task['status'] ?? 'todo').toString().toLowerCase();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tasks = _tasks();
+    if (tasks.isEmpty) {
+      return OpenHandsToolRow(item: item, padding: widget.padding);
+    }
+    final done = tasks.where((task) => _status(task) == 'done').length;
+    final active = tasks.where((task) => _status(task) == 'in_progress').length;
+    final progress = tasks.isEmpty ? 0.0 : done / tasks.length;
+
+    return Padding(
+      padding: widget.padding,
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Broken.task, size: 15, color: scheme.primary),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            'Task plan',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: AppFontWeights.semibold,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '$done/${tasks.length}'
+                          '${active > 0 ? ' · $active active' : ''}',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        AnimatedRotation(
+                          turns: _expanded ? 0 : -0.25,
+                          duration: const Duration(milliseconds: 180),
+                          child: Icon(
+                            Broken.arrow_down_1,
+                            size: 14,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.7,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 3,
+                        backgroundColor: scheme.onSurface.withValues(
+                          alpha: 0.08,
+                        ),
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _expanded
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final task in tasks)
+                            _TaskRow(
+                              title: (task['title'] ?? '').toString(),
+                              notes: (task['notes'] ?? '').toString(),
+                              status: _status(task),
+                            ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskRow extends StatelessWidget {
+  const _TaskRow({
+    required this.title,
+    required this.notes,
+    required this.status,
+  });
+
+  final String title;
+  final String notes;
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final done = status == 'done';
+    final active = status == 'in_progress';
+    final color = done
+        ? const Color(0xFF22C55E)
+        : active
+        ? scheme.primary
+        : scheme.onSurfaceVariant.withValues(alpha: 0.7);
+    final icon = done
+        ? Broken.tick_circle
+        : active
+        ? Broken.refresh_circle
+        : Broken.record_circle;
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(icon, size: 14, color: color),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.35,
+                    fontWeight: active
+                        ? AppFontWeights.semibold
+                        : AppFontWeights.regular,
+                    color: done ? scheme.onSurfaceVariant : scheme.onSurface,
+                    decoration: done ? TextDecoration.lineThrough : null,
+                    decorationColor: scheme.onSurfaceVariant,
+                  ),
+                ),
+                if (notes.trim().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Text(
+                      notes.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        height: 1.35,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class OpenHandsToolRow extends StatefulWidget {
   const OpenHandsToolRow({
     super.key,
@@ -154,14 +370,16 @@ class _OpenHandsToolRowState extends State<OpenHandsToolRow> {
     final scheme = Theme.of(context).colorScheme;
     final command = _command();
     final result = item.result.trim();
-    final hasError = result.toLowerCase().contains('traceback') ||
+    final hasError =
+        result.toLowerCase().contains('traceback') ||
         result.toLowerCase().startsWith('error') ||
-        result.toLowerCase().contains('\nerror:');
+        result.toLowerCase().contains('\nerror:') ||
+        result.toLowerCase().contains('blocked');
     final statusColor = item.running
         ? scheme.primary
         : hasError
-            ? const Color(0xFFEF4444)
-            : const Color(0xFF22C55E);
+        ? const Color(0xFFEF4444)
+        : const Color(0xFF22C55E);
     final hasBody = command.isNotEmpty || result.isNotEmpty || item.running;
 
     return TweenAnimationBuilder<double>(
@@ -380,10 +598,7 @@ class OpenHandsQueuedPromptsTray extends StatelessWidget {
               const Spacer(),
               TextButton.icon(
                 onPressed: onPause,
-                icon: Icon(
-                  paused ? Broken.arrow_up_2 : Broken.pause,
-                  size: 15,
-                ),
+                icon: Icon(paused ? Broken.arrow_up_2 : Broken.pause, size: 15),
                 label: Text(paused ? 'Resume' : 'Pause'),
               ),
               IconButton(
@@ -624,6 +839,15 @@ class _OpenHandsWorkedGroupState extends State<OpenHandsWorkedGroup> {
                             for (final item in widget.items)
                               if (item.kind == HandoffItemKind.thinking)
                                 OpenHandsThinkingRow(
+                                  item: item,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 3,
+                                  ),
+                                )
+                              else if ((item.toolName ?? '').toLowerCase() ==
+                                  'task_tracker')
+                                OpenHandsTaskListRow(
                                   item: item,
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 4,

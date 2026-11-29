@@ -240,6 +240,109 @@ void main() {
       expect(items.last.text, 'Everything is done.');
     });
 
+    test('task tracker actions expose their todo list', () {
+      final items = provider.debugMapEvents([
+        _event({
+          'id': 'task-1',
+          'kind': 'ActionEvent',
+          'source': 'agent',
+          'tool_call_id': 'call-task',
+          'tool_name': 'task_tracker',
+          'action': {
+            'kind': 'TaskTrackerAction',
+            'command': 'plan',
+            'task_list': [
+              {'title': 'Inspect screens', 'notes': '', 'status': 'done'},
+              {
+                'title': 'Port player',
+                'notes': 'Use the new queue',
+                'status': 'in_progress',
+              },
+              {'title': 'Polish lyrics', 'notes': '', 'status': 'todo'},
+            ],
+          },
+        }),
+        _event({
+          'id': 'obs-task',
+          'kind': 'ObservationEvent',
+          'source': 'environment',
+          'action_id': 'task-1',
+          'tool_call_id': 'call-task',
+          'observation': {
+            'content': [
+              {'type': 'text', 'text': 'ok'},
+            ],
+          },
+        }),
+      ]);
+
+      expect(items, hasLength(1));
+      expect(items.single.kind, HandoffItemKind.action);
+      expect(items.single.toolName, 'task_tracker');
+      expect(items.single.arguments['task_list'], hasLength(3));
+      expect(items.single.running, isFalse);
+    });
+
+    test('ACP tool calls merge their started and completed events', () {
+      final items = provider.debugMapEvents([
+        _event({
+          'id': 'acp-start',
+          'kind': 'ACPToolCallEvent',
+          'source': 'agent',
+          'tool_call_id': 'call-acp',
+          'title': 'Run tests',
+          'status': 'in_progress',
+          'tool_kind': 'execute',
+          'raw_input': {'command': 'flutter test'},
+        }),
+        _event({
+          'id': 'acp-done',
+          'kind': 'ACPToolCallEvent',
+          'source': 'agent',
+          'tool_call_id': 'call-acp',
+          'title': 'Run tests',
+          'status': 'completed',
+          'tool_kind': 'execute',
+          'raw_input': {'command': 'flutter test'},
+          'raw_output': 'All tests passed',
+        }),
+      ]);
+
+      expect(items, hasLength(1));
+      expect(items.single.kind, HandoffItemKind.action);
+      expect(items.single.title, 'Run tests');
+      expect(items.single.running, isFalse);
+      expect(items.single.result, contains('All tests passed'));
+    });
+
+    test('hooks and rejections stay visible', () {
+      final items = provider.debugMapEvents([
+        _event({
+          'id': 'hook-1',
+          'kind': 'HookExecutionEvent',
+          'source': 'hook',
+          'hook_event_type': 'PreToolUse',
+          'hook_command': './check.sh',
+          'success': false,
+          'blocked': true,
+          'reason': 'Needs approval',
+        }),
+        _event({
+          'id': 'reject-1',
+          'kind': 'UserRejectObservation',
+          'source': 'environment',
+          'rejection_reason': 'Do not touch production',
+        }),
+      ]);
+
+      expect(items.map((item) => item.kind), [
+        HandoffItemKind.action,
+        HandoffItemKind.notice,
+      ]);
+      expect(items.first.result, contains('Needs approval'));
+      expect(items.last.text, contains('Do not touch production'));
+    });
+
     test('inline think blocks are peeled out of assistant messages', () {
       const open = '\u003cthink\u003e';
       const close = '\u003c/think\u003e';

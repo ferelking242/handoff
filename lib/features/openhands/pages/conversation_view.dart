@@ -269,8 +269,7 @@ List<_TimelineGroup> _groupTimeline(List<HandoffTimelineItem> timeline) {
   var index = 0;
   while (index < timeline.length) {
     final item = timeline[index];
-    if (item.kind != HandoffItemKind.thinking &&
-        item.kind != HandoffItemKind.action) {
+    if (!_isGroupableTimelineItem(item)) {
       groups.add(_TimelineGroup([item]));
       index++;
       continue;
@@ -278,16 +277,22 @@ List<_TimelineGroup> _groupTimeline(List<HandoffTimelineItem> timeline) {
     final run = <HandoffTimelineItem>[];
     while (index < timeline.length) {
       final next = timeline[index];
-      if (next.kind != HandoffItemKind.thinking &&
-          next.kind != HandoffItemKind.action) {
-        break;
-      }
+      if (!_isGroupableTimelineItem(next)) break;
       run.add(next);
       index++;
     }
     groups.add(_TimelineGroup(run));
   }
   return groups;
+}
+
+bool _isGroupableTimelineItem(HandoffTimelineItem item) {
+  if (item.kind != HandoffItemKind.thinking &&
+      item.kind != HandoffItemKind.action) {
+    return false;
+  }
+  // The plan is a first-class box: keep it out of a collapsed tool run.
+  return (item.toolName ?? '').toLowerCase() != 'task_tracker';
 }
 
 class _ScrollArrow extends StatelessWidget {
@@ -392,6 +397,9 @@ class _TimelineRow extends StatelessWidget {
       return OpenHandsThinkingRow(item: item);
     }
     if (item.kind == HandoffItemKind.action) {
+      if ((item.toolName ?? '').toLowerCase() == 'task_tracker') {
+        return OpenHandsTaskListRow(item: item);
+      }
       return OpenHandsToolRow(item: item);
     }
     return ChatMessageWidget(
