@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/services/notification_service.dart';
 import '../../../icons/broken_icons.dart';
 import '../../../shared/animations/widgets.dart';
 import '../../../shared/widgets/ios_tactile.dart';
@@ -12,10 +14,12 @@ import '../../chat/widgets/chat_assistant_background.dart';
 import '../../chat/widgets/frosted/chat_frosted_backdrop.dart';
 import '../models/openhands_models.dart';
 import '../providers/openhands_provider.dart';
+import '../services/openhands_background_keeper.dart';
 import '../widgets/handoff_drawer.dart';
 import '../widgets/handoff_logo.dart';
 import '../widgets/handoff_shimmer.dart';
 import '../widgets/handoff_sheets.dart';
+import 'battery_page.dart';
 import 'conversation_view.dart';
 import 'guard_page.dart';
 import 'login_page.dart';
@@ -85,21 +89,88 @@ class OpenHandsHomePage extends StatefulWidget {
 class _OpenHandsHomePageState extends State<OpenHandsHomePage>
     with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  StreamSubscription<String>? _conversationTapSub;
+  StreamSubscription<String>? _retryTapSub;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _conversationTapSub = NotificationService.conversationTaps.listen(
+      _openConversationById,
+    );
+    _retryTapSub = NotificationService.openHandsRetryTaps.listen((id) {
+      if (!mounted) return;
+      final provider = context.read<OpenHandsProvider>();
+      unawaited(provider.retryConversationById(id));
+    });
+    unawaited(OpenHandsBackgroundKeeper.start());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final provider = context.read<OpenHandsProvider>();
       if (provider.conversations.isEmpty) {
         provider.refreshConversations();
       }
+      final pending = NotificationService.takePendingConversationId();
+      if (pending != null) _openConversationById(pending);
+      final pendingRetry = NotificationService.takePendingOpenHandsRetryId();
+      if (pendingRetry != null) {
+        unawaited(
+          context.read<OpenHandsProvider>().retryConversationById(pendingRetry),
+        );
+      }
+      unawaited(_promptBackgroundPermissions());
     });
+  }
+
+  Future<void> _promptBackgroundPermissions() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('handoff.background_prompted') == true) return;
+    await prefs.setBool('handoff.background_prompted', true);
+    await NotificationService.ensureAndroidNotificationsPermission();
+    if (!mounted) return;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Keep Handoff alive'),
+        content: const Text(
+          'Android can stop background apps. Allow battery exemption, '
+          'notifications and autostart so conversations keep syncing and '
+          'agent alerts arrive.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+    if (open == true && mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const OpenHandsBatteryPage()),
+      );
+    }
+  }
+
+  void _openConversationById(String id) {
+    final provider = context.read<OpenHandsProvider>();
+    for (final conversation in provider.conversations) {
+      if (conversation.id == id) {
+        provider.openConversation(conversation);
+        return;
+      }
+    }
   }
 
   @override
   void dispose() {
+    _conversationTapSub?.cancel();
+    _retryTapSub?.cancel();
+    unawaited(OpenHandsBackgroundKeeper.stop());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

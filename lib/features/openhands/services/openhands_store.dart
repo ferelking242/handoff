@@ -14,7 +14,7 @@ import 'openhands_api.dart';
 /// so a preferences fallback keeps the client usable there.
 class OpenHandsStore {
   OpenHandsStore({FlutterSecureStorage? secureStorage})
-      : _secureStorage = secureStorage ?? const FlutterSecureStorage();
+    : _secureStorage = secureStorage ?? const FlutterSecureStorage();
 
   static const String tokenKey = 'handoff.openhands.token';
   static const String baseUrlKey = 'handoff.openhands.base_url';
@@ -22,6 +22,10 @@ class OpenHandsStore {
   static const String guardKeyKey = 'handoff.guard.key';
   static const String foldersKey = 'handoff.openhands.folders';
   static const String archivedKey = 'handoff.openhands.archived';
+  static const String collapsedFoldersKey =
+      'handoff.openhands.collapsed_folders';
+  static const String noFolderExpandedKey =
+      'handoff.openhands.no_folder_expanded';
 
   final FlutterSecureStorage _secureStorage;
   SharedPreferences? _prefs;
@@ -75,10 +79,7 @@ class OpenHandsStore {
 
   Future<void> writeBaseUrl(String value) async {
     final prefs = await _preferences;
-    await prefs.setString(
-      baseUrlKey,
-      OpenHandsApi.normalizeBaseUrl(value),
-    );
+    await prefs.setString(baseUrlKey, OpenHandsApi.normalizeBaseUrl(value));
   }
 
   Future<GuardConfig> readGuardConfig() async {
@@ -90,10 +91,7 @@ class OpenHandsStore {
       debugPrint('OpenHandsStore: secure read failed: $error');
     }
     key ??= prefs.getString(guardKeyKey);
-    return GuardConfig(
-      url: prefs.getString(guardUrlKey) ?? '',
-      key: key ?? '',
-    );
+    return GuardConfig(url: prefs.getString(guardUrlKey) ?? '', key: key ?? '');
   }
 
   Future<void> writeGuardConfig(GuardConfig config) async {
@@ -138,6 +136,27 @@ class OpenHandsStore {
       foldersKey,
       jsonEncode(folders.map((folder) => folder.toJson()).toList()),
     );
+  }
+
+  Future<Set<String>> readCollapsedFolders() async {
+    final prefs = await _preferences;
+    final raw = prefs.getStringList(collapsedFoldersKey);
+    return raw?.where((id) => id.isNotEmpty).toSet() ?? <String>{};
+  }
+
+  Future<void> writeCollapsedFolders(Set<String> ids) async {
+    final prefs = await _preferences;
+    await prefs.setStringList(collapsedFoldersKey, ids.toList(growable: false));
+  }
+
+  Future<bool> readNoFolderExpanded() async {
+    final prefs = await _preferences;
+    return prefs.getBool(noFolderExpandedKey) ?? true;
+  }
+
+  Future<void> writeNoFolderExpanded(bool value) async {
+    final prefs = await _preferences;
+    await prefs.setBool(noFolderExpandedKey, value);
   }
 
   Future<Set<String>> readArchivedIds() async {

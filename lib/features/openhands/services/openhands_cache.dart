@@ -25,7 +25,7 @@ class OpenHandsCache {
 
   final Directory? _rootOverride;
   Directory? _root;
-  final Set<String> _knownIds = <String>{};
+  final Map<String, Set<String>> _knownIds = <String, Set<String>>{};
 
   Future<Directory> _directory() async {
     final root = _rootOverride ?? _root;
@@ -56,7 +56,6 @@ class OpenHandsCache {
   }
 
   Future<CachedConversationHistory> read(String conversationId) async {
-    _knownIds.clear();
     final file = await _file(conversationId);
     if (!await file.exists()) return const CachedConversationHistory();
 
@@ -85,9 +84,7 @@ class OpenHandsCache {
         // A truncated final line is harmless; the next append repairs it.
       }
     }
-    _knownIds
-      ..clear()
-      ..addAll(byId.keys);
+    _knownIds[conversationId] = byId.keys.toSet();
     return CachedConversationHistory(
       events: byId.values.toList(growable: false),
       lastSeq: lastSeq,
@@ -100,9 +97,7 @@ class OpenHandsCache {
   ) async {
     final file = await _file(conversationId);
     final buffer = StringBuffer();
-    _knownIds
-      ..clear()
-      ..addAll(events.map((event) => event.id));
+    _knownIds[conversationId] = events.map((event) => event.id).toSet();
     for (final event in events) {
       buffer.writeln(jsonEncode({'event': event.raw}));
     }
@@ -114,7 +109,8 @@ class OpenHandsCache {
     int seq,
     OpenHandsEvent event,
   ) async {
-    if (!_knownIds.add(event.id)) return;
+    final known = _knownIds.putIfAbsent(conversationId, () => <String>{});
+    if (!known.add(event.id)) return;
     final file = await _file(conversationId);
     await file.writeAsString(
       '${jsonEncode({'seq': seq, 'event': event.raw})}\n',
@@ -124,7 +120,7 @@ class OpenHandsCache {
   }
 
   Future<void> delete(String conversationId) async {
-    _knownIds.clear();
+    _knownIds.remove(conversationId);
     final file = await _file(conversationId);
     if (await file.exists()) await file.delete();
   }

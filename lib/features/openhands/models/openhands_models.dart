@@ -125,6 +125,7 @@ class OpenHandsConversation {
     String? executionStatus,
     String? conversationUrl,
     String? sessionApiKey,
+    DateTime? updatedAt,
   }) {
     return OpenHandsConversation(
       id: id,
@@ -139,7 +140,7 @@ class OpenHandsConversation {
       sandboxId: sandboxId,
       uiUrl: uiUrl,
       createdAt: createdAt,
-      updatedAt: updatedAt,
+      updatedAt: updatedAt ?? this.updatedAt,
       accumulatedCost: accumulatedCost,
     );
   }

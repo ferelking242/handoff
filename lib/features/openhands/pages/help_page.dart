@@ -113,7 +113,7 @@ class OpenHandsHelpPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Handoff downloads every conversation history in parallel. Each conversation shows its own percentage circle while its history downloads, and the banner shows the overall count. After the first pass, changed conversations are refreshed every 30 seconds and when the app returns to the foreground. The open conversation stays live over its socket.',
+                  'Handoff downloads every conversation history in parallel. Each conversation shows its own percentage circle while its history downloads, and the banner shows the overall count. After the first pass, all conversations are refreshed every minute and kept live over their own sockets, so new agent output arrives without reopening them.',
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.45,
@@ -122,7 +122,7 @@ class OpenHandsHelpPage extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Paused sandboxes keep their cached history. Open them in OpenHands to wake the sandbox, then Handoff downloads the missing events.',
+                  'Paused sandboxes are woken automatically when possible. If the sandbox cannot start, Handoff keeps showing its cached history and retries every 30 seconds. The background service and battery exemption keep this running while the screen is off.',
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.45,

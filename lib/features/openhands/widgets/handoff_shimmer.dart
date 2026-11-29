@@ -171,29 +171,70 @@ class HandoffTimelineSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return ListView(
       physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 20),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
       children: [
         Align(
           alignment: Alignment.centerRight,
-          child: HandoffShimmerBox(width: 190, height: 42, radius: 16),
-        ),
-        const SizedBox(height: 18),
-        HandoffShimmerBox(width: 210, height: 10, radius: 5),
-        const SizedBox(height: 8),
-        HandoffShimmerBox(width: 280, height: 10, radius: 5),
-        const SizedBox(height: 8),
-        HandoffShimmerBox(width: 140, height: 10, radius: 5),
-        const SizedBox(height: 18),
-        Align(
-          alignment: Alignment.centerRight,
-          child: HandoffShimmerBox(width: 150, height: 36, radius: 16),
+          child: HandoffShimmerBox(width: 210, height: 44, radius: 18),
         ),
         const SizedBox(height: 18),
         HandoffShimmerBox(width: 250, height: 10, radius: 5),
         const SizedBox(height: 8),
-        HandoffShimmerBox(width: 180, height: 10, radius: 5),
+        HandoffShimmerBox(width: 300, height: 10, radius: 5),
+        const SizedBox(height: 8),
+        HandoffShimmerBox(width: 190, height: 10, radius: 5),
+        const SizedBox(height: 18),
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const HandoffShimmerBox(width: 14, height: 14, radius: 7),
+                  const SizedBox(width: 8),
+                  HandoffShimmerBox(
+                    width: 150,
+                    height: 10,
+                    radius: 5,
+                    baseColor: scheme.onSurface.withValues(alpha: 0.10),
+                  ),
+                  const Spacer(),
+                  const HandoffShimmerBox(width: 34, height: 9, radius: 4),
+                ],
+              ),
+              const SizedBox(height: 10),
+              HandoffShimmerBox(
+                width: 230,
+                height: 8,
+                radius: 4,
+                baseColor: scheme.onSurface.withValues(alpha: 0.06),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: HandoffShimmerBox(width: 270, height: 10, radius: 5),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: HandoffShimmerBox(width: 220, height: 10, radius: 5),
+        ),
+        const SizedBox(height: 18),
+        Align(
+          alignment: Alignment.centerRight,
+          child: HandoffShimmerBox(width: 160, height: 38, radius: 16),
+        ),
       ],
     );
   }

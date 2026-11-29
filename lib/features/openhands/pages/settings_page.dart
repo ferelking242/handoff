@@ -9,6 +9,7 @@ import '../../../theme/app_font_weights.dart';
 import '../providers/openhands_provider.dart';
 import '../widgets/handoff_logo.dart';
 import '../widgets/handoff_sheets.dart';
+import 'battery_page.dart';
 import 'guard_page.dart';
 import 'help_page.dart';
 
@@ -23,14 +24,14 @@ class OpenHandsSettingsPage extends StatelessWidget {
     final user = provider.user;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Settings'),
-        centerTitle: false,
-      ),
+      appBar: AppBar(title: const Text('Settings'), centerTitle: false),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          _AccountCard(provider: provider, onTap: () => showHandoffAccountSheet(context)),
+          _AccountCard(
+            provider: provider,
+            onTap: () => showHandoffAccountSheet(context),
+          ),
           const SizedBox(height: 18),
           const _SectionLabel('OPENHANDS'),
           _SectionCard(
@@ -49,7 +50,10 @@ class OpenHandsSettingsPage extends StatelessWidget {
               _Tile(
                 icon: Broken.cpu,
                 title: 'Model',
-                subtitle: provider.activeModel ?? user?.llmModel ?? 'Managed by OpenHands',
+                subtitle:
+                    provider.activeModel ??
+                    user?.llmModel ??
+                    'Managed by OpenHands',
               ),
               _divider(context),
               _Tile(
@@ -69,6 +73,29 @@ class OpenHandsSettingsPage extends StatelessWidget {
                 title: 'Account',
                 subtitle: user?.email ?? 'Not signed in',
                 onTap: () => showHandoffAccountSheet(context),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          const _SectionLabel('BACKGROUND'),
+          _SectionCard(
+            children: [
+              _Tile(
+                icon: Broken.battery_charging,
+                title: 'Background & battery',
+                subtitle: 'Keep conversations alive when the screen is off',
+                trailing: Icon(
+                  Broken.arrow_right_2,
+                  size: 17,
+                  color: scheme.onSurfaceVariant,
+                ),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const OpenHandsBatteryPage(),
+                    ),
+                  );
+                },
               ),
             ],
           ),
@@ -141,9 +168,9 @@ class OpenHandsSettingsPage extends StatelessWidget {
                         ],
                         selected: {settings.themeMode},
                         onSelectionChanged: (value) {
-                          context
-                              .read<SettingsProvider>()
-                              .setThemeMode(value.first);
+                          context.read<SettingsProvider>().setThemeMode(
+                            value.first,
+                          );
                         },
                       ),
                     ),
@@ -352,10 +379,7 @@ class _AccountCard extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         user!.orgName,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.primary,
-                        ),
+                        style: TextStyle(fontSize: 11, color: scheme.primary),
                       ),
                     ],
                   ],
@@ -471,10 +495,7 @@ class _Tile extends StatelessWidget {
                 ],
               ),
             ),
-            if (trailing != null) ...[
-              const SizedBox(width: 10),
-              trailing!,
-            ],
+            if (trailing != null) ...[const SizedBox(width: 10), trailing!],
           ],
         ),
       ),

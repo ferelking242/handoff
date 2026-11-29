@@ -331,16 +331,6 @@ class _ConversationList extends StatelessWidget {
     }
 
     final children = <Widget>[];
-    for (final conversation in ungrouped) {
-      children.add(
-        _ConversationTile(
-          conversation: conversation,
-          selected: provider.active?.id == conversation.id,
-          onTap: () => onSelect(conversation),
-        ),
-      );
-    }
-
     for (final folder in provider.folders) {
       final conversations = folder.conversationIds
           .map((id) => byId[id])
@@ -356,6 +346,8 @@ class _ConversationList extends StatelessWidget {
           onRename: () =>
               _showFolderNameDialog(context, provider, folder: folder),
           onDelete: () => _confirmDeleteFolder(context, provider, folder),
+          onDropFolder: (dragged, target) =>
+              provider.reorderFolder(dragged, target),
         ),
       );
       if (expanded) {
@@ -380,6 +372,32 @@ class _ConversationList extends StatelessWidget {
                   color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
                 ),
               ),
+            ),
+          );
+        }
+      }
+    }
+
+    if (provider.folders.isNotEmpty) {
+      children.add(_FolderDropTail(onDrop: provider.moveFolderToEnd));
+    }
+
+    if (ungrouped.isNotEmpty || provider.folders.isNotEmpty) {
+      children.add(
+        _NoFolderHeader(
+          count: ungrouped.length,
+          expanded: provider.noFolderExpanded,
+          onToggle: provider.toggleNoFolder,
+        ),
+      );
+      if (provider.noFolderExpanded) {
+        for (final conversation in ungrouped) {
+          children.add(
+            _ConversationTile(
+              conversation: conversation,
+              selected: provider.active?.id == conversation.id,
+              indent: 14,
+              onTap: () => onSelect(conversation),
             ),
           );
         }
@@ -461,6 +479,7 @@ class _FolderHeader extends StatelessWidget {
     required this.onToggle,
     required this.onRename,
     required this.onDelete,
+    required this.onDropFolder,
   });
 
   final OpenHandsFolder folder;
@@ -469,11 +488,12 @@ class _FolderHeader extends StatelessWidget {
   final VoidCallback onToggle;
   final VoidCallback onRename;
   final VoidCallback onDelete;
+  final void Function(String draggedId, String targetId) onDropFolder;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
+    final header = Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 2),
       child: Material(
         color: scheme.surfaceContainerHighest.withValues(alpha: 0.30),
@@ -540,6 +560,158 @@ class _FolderHeader extends StatelessWidget {
         ),
       ),
     );
+
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (details) => details.data != folder.id,
+      onAcceptWithDetails: (details) => onDropFolder(details.data, folder.id),
+      builder: (context, candidate, rejected) {
+        final highlighted = candidate.isNotEmpty;
+        return LongPressDraggable<String>(
+          data: folder.id,
+          feedback: Material(
+            color: Colors.transparent,
+            child: Container(
+              width: 230,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Icon(Broken.folder, size: 16, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      folder.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: AppFontWeights.semibold,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          childWhenDragging: Opacity(opacity: 0.35, child: header),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: highlighted
+                  ? Border.all(color: scheme.primary, width: 1.5)
+                  : null,
+            ),
+            child: header,
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FolderDropTail extends StatelessWidget {
+  const _FolderDropTail({required this.onDrop});
+
+  final void Function(String folderId) onDrop;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DragTarget<String>(
+      onAcceptWithDetails: (details) => onDrop(details.data),
+      builder: (context, candidate, rejected) {
+        if (candidate.isEmpty) return const SizedBox(height: 6);
+        return Container(
+          height: 38,
+          margin: const EdgeInsets.only(top: 2, bottom: 2),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: scheme.primary, width: 1.5),
+          ),
+          child: Text(
+            'Move folder to the bottom',
+            style: TextStyle(fontSize: 11, color: scheme.primary),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _NoFolderHeader extends StatelessWidget {
+  const _NoFolderHeader({
+    required this.count,
+    required this.expanded,
+    required this.onToggle,
+  });
+
+  final int count;
+  final bool expanded;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 2),
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.20),
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+            child: Row(
+              children: [
+                Icon(
+                  expanded ? Broken.arrow_down_2 : Broken.arrow_right_2,
+                  size: 14,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Broken.folder_open,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'No folder',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: AppFontWeights.medium,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -576,11 +748,11 @@ class _ConversationTile extends StatelessWidget {
           icon: Broken.trash,
           label: 'Delete',
         ),
-        secondaryBackground: const _SwipeBackground(
+        secondaryBackground: _SwipeBackground(
           alignment: Alignment.centerRight,
-          color: Color(0xFFD97706),
-          icon: Broken.archive,
-          label: 'Archive',
+          color: const Color(0xFFD97706),
+          icon: archived ? Broken.refresh : Broken.archive,
+          label: archived ? 'Unarchive' : 'Archive',
         ),
         confirmDismiss: (direction) async {
           if (direction == DismissDirection.startToEnd) {
@@ -591,7 +763,11 @@ class _ConversationTile extends StatelessWidget {
             if (!confirmed) return false;
             return provider.deleteConversation(conversation);
           }
-          await provider.archiveConversation(conversation);
+          if (archived) {
+            await provider.unarchiveConversation(conversation);
+          } else {
+            await provider.archiveConversation(conversation);
+          }
           return true;
         },
         child: Material(

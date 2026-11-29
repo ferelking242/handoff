@@ -31,6 +31,7 @@ class NotificationService {
   static bool _inited = false;
   static Future<void>? _initialization;
   static String? _pendingConversationId;
+  static String? _pendingOpenHandsRetryId;
   static final Map<String, String> _pendingMessageIds = {};
   static final Map<String, String> _pendingComposerText = {};
   static String? takePendingComposerText(String conversationId) =>
@@ -47,6 +48,18 @@ class NotificationService {
   static String? takePendingMessageId(String conversationId) =>
       _pendingMessageIds.remove(conversationId);
   static const String _chatCompletionPayloadPrefix = 'chat-complete:';
+  static const String _openHandsPayloadPrefix = 'handoff-agent:';
+  static final StreamController<String> _openHandsRetryController =
+      StreamController<String>.broadcast();
+  static Stream<String> get openHandsRetryTaps =>
+      _openHandsRetryController.stream;
+
+  static String? takePendingOpenHandsRetryId() {
+    final id = _pendingOpenHandsRetryId;
+    _pendingOpenHandsRetryId = null;
+    return id;
+  }
+
   static const AndroidNotificationChannel _channel = AndroidNotificationChannel(
     'kelivo_bg_chat_v2',
     'Chat Background',
@@ -183,6 +196,64 @@ class NotificationService {
     );
   }
 
+  static Future<void> showOpenHandsAgentEvent({
+    required String conversationId,
+    String? title,
+    bool failed = false,
+  }) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    if (conversationId.trim().isEmpty) return;
+    await ensureInitialized();
+    final body = failed
+        ? 'The agent failed. Tap Retry to relaunch it.'
+        : 'The agent finished. Tap View to open the conversation.';
+    await _plugin.show(
+      notificationIdForConversation('openhands-$conversationId'),
+      failed ? 'Agent failed' : 'Agent finished',
+      title == null || title.trim().isEmpty ? body : '$title\n$body',
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _channel.id,
+          _channel.name,
+          channelDescription: _channel.description,
+          importance: Importance.max,
+          priority: Priority.max,
+          playSound: true,
+          enableVibration: true,
+          category: AndroidNotificationCategory.message,
+          visibility: NotificationVisibility.public,
+          styleInformation: BigTextStyleInformation(
+            title == null || title.trim().isEmpty ? body : '$title\n$body',
+          ),
+          actions: const [
+            AndroidNotificationAction('view', 'View', showsUserInterface: true),
+            AndroidNotificationAction(
+              'retry',
+              'Retry',
+              showsUserInterface: false,
+              cancelNotification: true,
+            ),
+          ],
+        ),
+        iOS: const DarwinNotificationDetails(
+          presentAlert: true,
+          presentSound: true,
+          threadIdentifier: 'handoff.agent',
+        ),
+      ),
+      payload: '$_openHandsPayloadPrefix$conversationId',
+    );
+  }
+
+  @visibleForTesting
+  static String? conversationIdFromOpenHandsPayload(String? payload) {
+    if (payload == null || !payload.startsWith(_openHandsPayloadPrefix)) {
+      return null;
+    }
+    final id = payload.substring(_openHandsPayloadPrefix.length).trim();
+    return id.isEmpty ? null : id;
+  }
+
   static void _handleNotificationResponse(NotificationResponse response) {
     final runId = scheduledRunIdFromPayload(response.payload);
     if (runId != null) {
@@ -190,6 +261,19 @@ class NotificationService {
         _scheduledRunTapController.add(runId);
       } else {
         _pendingScheduledRunId = runId;
+      }
+      return;
+    }
+    final openHandsId = conversationIdFromOpenHandsPayload(response.payload);
+    if (openHandsId != null) {
+      if (response.actionId == 'retry') {
+        if (_openHandsRetryController.hasListener) {
+          _openHandsRetryController.add(openHandsId);
+        } else {
+          _pendingOpenHandsRetryId = openHandsId;
+        }
+      } else {
+        openConversation(openHandsId);
       }
       return;
     }

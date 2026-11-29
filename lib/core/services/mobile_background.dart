@@ -72,6 +72,7 @@ class MobileBackgroundCoordinator extends ChangeNotifier
   AppLocalizations? _l10n;
   int? _overlayProgressColor;
   bool _initialized = false;
+  bool _forceService = false;
   bool _foreground = true;
   bool get isForeground => _foreground;
   bool get supported =>
@@ -270,6 +271,32 @@ class MobileBackgroundCoordinator extends ChangeNotifier
     };
   }
 
+  /// Keeps the native foreground service alive without changing the user's
+  /// persisted Kelivo background settings.
+  Future<void> keepAlive({
+    String id = 'openhands-keepalive',
+    String title = 'Handoff',
+    String detail = 'Keeping conversations live',
+  }) async {
+    _forceService = true;
+    await start(
+      id: id,
+      conversationId: id,
+      title: title,
+      cancel: () async {
+        _forceService = false;
+        await finish(id, BackgroundTaskOutcome.cancelled);
+      },
+    );
+    update(id, phase: BackgroundTaskPhase.generating);
+  }
+
+  Future<void> releaseKeepAlive([String id = 'openhands-keepalive']) async {
+    _forceService = false;
+    await finish(id, BackgroundTaskOutcome.cancelled);
+    await _sync();
+  }
+
   Future<void> _sync() {
     _cancelUpdateTimer();
     final snapshot = _snapshot();
@@ -280,6 +307,8 @@ class MobileBackgroundCoordinator extends ChangeNotifier
     'revision': ++_revision,
     'settings': {
       ..._settings.toJson(),
+      if (_forceService) 'androidEnabled': true,
+      if (_forceService) 'iosEnabled': true,
       'completionSeconds': _settings.completionVisibility.seconds,
       'overlayProgressColor': _overlayProgressColor,
     },
