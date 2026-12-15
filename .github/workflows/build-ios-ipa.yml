@@ -34,7 +34,7 @@ jobs:
     name: arm64 iOS 15 IPA
     # The iSH sandbox emulator has guest-arm64 gadgets for an arm64 host only,
     # and prepare_alpine_rootfs.sh runs the guest apk while packaging it.
-    runs-on: macos-15
+    runs-on: macos-14
     timeout-minutes: 120
     permissions:
       contents: write
