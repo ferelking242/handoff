@@ -21,9 +21,8 @@ on:
         default: ''
         type: string
 
-concurrency:
-  group: handoff-ios-${{ github.ref }}
-  cancel-in-progress: true
+# No concurrency group: the macOS pool is small, and a queued run that is
+# cancelled by a newer push would lose the cached sandbox build anyway.
 
 env:
   FLUTTER_VERSION: '3.47.6'
