@@ -3,11 +3,19 @@ import Foundation
 import SwiftUI
 import WidgetKit
 
+// The app deploys to iOS 15 so it can run on devices such as the iPhone 7.
+// Live Activities need iOS 16.1, so the widget and every helper that touches
+// ActivityKit types are gated, and the bundle exposes nothing below 16.1.
 @main
 struct GenerationActivityBundle: WidgetBundle {
-  var body: some Widget { GenerationActivityWidget() }
+  var body: some Widget {
+    if #available(iOS 16.1, *) {
+      GenerationActivityWidget()
+    }
+  }
 }
 
+@available(iOS 16.1, *)
 struct GenerationActivityWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: KelivoGenerationActivityAttributes.self) { context in
@@ -70,6 +78,7 @@ struct GenerationActivityWidget: Widget {
   }
 }
 
+@available(iOS 16.1, *)
 private func symbol(_ state: KelivoGenerationActivityAttributes.ContentState, stale: Bool) -> String {
   if stale { return "exclamationmark.circle" }
   switch state.outcome {
@@ -80,6 +89,7 @@ private func symbol(_ state: KelivoGenerationActivityAttributes.ContentState, st
   }
 }
 
+@available(iOS 16.1, *)
 private func conversationURL(_ id: String) -> URL? {
   var components = URLComponents()
   components.scheme = "kelivo"
@@ -88,6 +98,7 @@ private func conversationURL(_ id: String) -> URL? {
   return components.url
 }
 
+@available(iOS 16.1, *)
 private struct GenerationElapsedTime: View {
   let state: KelivoGenerationActivityAttributes.ContentState
 
@@ -110,6 +121,7 @@ private struct GenerationElapsedTime: View {
   }
 }
 
+@available(iOS 16.1, *)
 private func activityIsStale(_ context: ActivityViewContext<KelivoGenerationActivityAttributes>) -> Bool {
   if #available(iOS 16.2, *) { return context.isStale }
   return false

@@ -1,0 +1,139 @@
+name: Build Handoff iOS IPA
+
+# An unsigned arm64 IPA for the iPhone 7, which stops at iOS 15.8.5.
+#
+# The build is gated twice: every target deploys to iOS 15.0, and
+# tool/ios/make_ipa.sh refuses to package the app unless every binary in it
+# accepts iOS 15.0 and ships the arm64 slice alone. Sideloading tools
+# (Sideloadly, AltStore, TrollStore) re-sign the IPA on the way in, so no
+# signing identity is needed here.
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**/*.md'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to attach the IPA to (empty: artifact only)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: handoff-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.47.6'
+  MAX_IOS_VERSION: '15.0'
+
+jobs:
+  ipa:
+    name: arm64 iOS 15 IPA
+    # The iSH sandbox emulator has guest-arm64 gadgets for an arm64 host only,
+    # and prepare_alpine_rootfs.sh runs the guest apk while packaging it.
+    runs-on: macos-15
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Check the runner
+        run: |
+          if [ "$(uname -m)" != "arm64" ]; then
+            echo "::error::the iSH guest emulator needs an arm64 macOS runner, got $(uname -m)"
+            exit 1
+          fi
+          xcodebuild -version
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      # ios/sandbox/build_ish.sh needs meson, ninja, Homebrew LLVM and lld.
+      - name: Install sandbox build tools
+        run: |
+          missing=()
+          command -v meson >/dev/null 2>&1 || missing+=(meson)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          if [ ! -x /opt/homebrew/opt/llvm/bin/clang ] && [ ! -x /usr/local/opt/llvm/bin/clang ]; then
+            missing+=(llvm)
+          fi
+          if ! command -v ld.lld >/dev/null 2>&1 && [ ! -x /opt/homebrew/opt/lld/bin/ld.lld ]; then
+            missing+=(lld)
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            brew install "${missing[@]}"
+          fi
+          meson --version
+          ninja --version
+
+      # The iSH static libraries and the Alpine rootfs take most of the build
+      # time and only change with their own inputs.
+      - name: Cache sandbox artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/sandbox/ish
+            ios/sandbox/build
+            ios/sandbox/resources
+            ios/sandbox/.cache
+          key: ish-ios-${{ runner.arch }}-${{ hashFiles('ios/sandbox/build_ish.sh', 'ios/sandbox/prepare_alpine_rootfs.sh', 'ios/sandbox/patches/**', 'ios/sandbox/resources/VERSION', 'ios/sandbox/overlay/**') }}
+          restore-keys: |
+            ish-ios-${{ runner.arch }}-
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION=$(grep -m1 '^version:' pubspec.yaml | sed 's/version: *//' | tr -d '[:space:]')
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building $VERSION"
+
+      - name: Fetch packages
+        run: flutter pub get
+
+      - name: Analyse
+        run: flutter analyze lib
+
+      - name: Build the iSH sandbox libraries
+        run: ios/sandbox/ensure_artifacts.sh
+
+      - name: Build iOS
+        run: |
+          flutter build ios --release --no-codesign \
+            --split-debug-info=build/ios-symbols
+
+      - name: Package IPA
+        run: |
+          tool/ios/make_ipa.sh build/ios/iphoneos/Runner.app \
+            "out/handoff-${{ steps.version.outputs.name }}-ios15-arm64.ipa" \
+            "$MAX_IOS_VERSION"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: handoff-ipa-ios15-arm64
+          path: out/*.ipa
+          retention-days: 30
+
+      - name: Upload symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: handoff-ios-symbols
+          path: build/ios-symbols/
+          retention-days: 30
+
+      - name: Attach to release
+        if: ${{ github.event.inputs.release_tag != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.release_tag }}
+          name: ${{ github.event.inputs.release_tag }}
+          files: out/*.ipa

@@ -7,7 +7,15 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   let iosAudioCategoryOptionsKey = "iosAudioCategoryOptionsKey"
   let iosAudioModeKey = "iosAudioModeKey"
 
-  let synthesizer = AVSpeechSynthesizer()
+  // Built on first use. Creating the speech engine costs hundreds of
+  // milliseconds on older phones such as the iPhone 7, and the plugin
+  // registers on every launch, so an eager instance delays startup for a
+  // feature most sessions never touch.
+  private(set) lazy var synthesizer: AVSpeechSynthesizer = {
+    let synthesizer = AVSpeechSynthesizer()
+    synthesizer.delegate = self
+    return synthesizer
+  }()
   var rate: Float = AVSpeechUtteranceDefaultSpeechRate
   var volume: Float = 1.0
   var pitch: Float = 1.0
@@ -31,7 +39,6 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   init(channel: FlutterMethodChannel) {
     super.init()
     self.channel = channel
-    synthesizer.delegate = self
   }
 
   public static func register(with registrar: FlutterPluginRegistrar) {
