@@ -64,6 +64,22 @@ The APK is unsigned unless you provide `android/key.properties` pointing at a
 keystore. The CI workflow restores one from repository secrets and refuses to
 upload an artifact it could not verify.
 
+### iOS, including the iPhone 7
+
+The iPhone 7 stops at iOS 15.8.5, so every target deploys to iOS 15.0 and the
+Live Activity widget is compiled against ActivityKit only where the system has
+it. `build-ios-ipa.yml` produces an unsigned arm64 IPA and refuses to package
+it when any binary inside asks for a newer iOS or carries another slice:
+
+```bash
+ios/sandbox/ensure_artifacts.sh        # iSH libraries + Alpine rootfs, cached in CI
+flutter build ios --release --no-codesign --split-debug-info=build/ios-symbols
+tool/ios/make_ipa.sh build/ios/iphoneos/Runner.app out/handoff-ios15-arm64.ipa
+```
+
+Sideload the IPA with Sideloadly, AltStore or TrollStore, which re-sign it for
+your own Apple ID. The build is unsigned, so nothing here needs a certificate.
+
 ## What was removed
 
 Everything that talked to a model directly. The interface, the conversation

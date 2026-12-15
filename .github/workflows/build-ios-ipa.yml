@@ -57,7 +57,9 @@ jobs:
           channel: stable
           cache: true
 
-      # ios/sandbox/build_ish.sh needs meson, ninja, Homebrew LLVM and lld.
+      # ios/sandbox/build_ish.sh needs meson, ninja, Homebrew LLVM, lld and
+      # libarchive (fakefsify links it, and meson only defines that tool when
+      # the library is present).
       - name: Install sandbox build tools
         run: |
           missing=()
@@ -68,6 +70,9 @@ jobs:
           fi
           if ! command -v ld.lld >/dev/null 2>&1 && [ ! -x /opt/homebrew/opt/lld/bin/ld.lld ]; then
             missing+=(lld)
+          fi
+          if [ ! -d /opt/homebrew/opt/libarchive/lib ] && [ ! -d /usr/local/opt/libarchive/lib ]; then
+            missing+=(libarchive)
           fi
           if [ "${#missing[@]}" -gt 0 ]; then
             brew install "${missing[@]}"

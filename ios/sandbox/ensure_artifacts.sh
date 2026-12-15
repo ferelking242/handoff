@@ -16,7 +16,7 @@ BUILD_DIR="$SCRIPT_DIR/build"
 RESOURCES_DIR="$SCRIPT_DIR/resources"
 VERSION_FILE="$RESOURCES_DIR/VERSION"
 ZIP_PATH="$RESOURCES_DIR/alpine-rootfs.zip"
-BREW_INSTALL="brew install meson ninja llvm lld"
+BREW_INSTALL="brew install meson ninja llvm lld libarchive"
 
 # Slice for the current Xcode SDK. CLI / CI default to iphoneos.
 SDK="${TARGET_SDK:-${PLATFORM_NAME:-iphoneos}}"
@@ -79,6 +79,14 @@ if [ -z "$LLD" ]; then
     missing+=(lld)
 else
     export PATH="$(dirname "$LLD"):${PATH}"
+fi
+
+# fakefsify links libarchive, and the meson build only defines it when the
+# library is present. Homebrew keeps it keg-only, so check the keg itself.
+if ! { command -v pkg-config >/dev/null 2>&1 && pkg-config --exists libarchive 2>/dev/null; } &&
+    [ ! -d /opt/homebrew/opt/libarchive/lib ] &&
+    [ ! -d /usr/local/opt/libarchive/lib ]; then
+    missing+=(libarchive)
 fi
 
 if [ "${#missing[@]}" -gt 0 ]; then
