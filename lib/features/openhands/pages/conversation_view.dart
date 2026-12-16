@@ -194,7 +194,11 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
         type: NotificationType.error,
       );
     } finally {
-      _pickingAttachment = false;
+      if (mounted) {
+        setState(() => _pickingAttachment = false);
+      } else {
+        _pickingAttachment = false;
+      }
     }
   }
 
