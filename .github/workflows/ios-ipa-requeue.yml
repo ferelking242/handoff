@@ -1,0 +1,59 @@
+name: Requeue the iOS IPA build
+
+# The arm64 macOS pool drops queued jobs after ~15 minutes without a runner,
+# and a dropped job shows up as a red run even though no step ever started.
+# This cheap ubuntu job re-dispatches the build for the current master commit
+# until one attempt actually gets a machine. Real build failures are left alone.
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: ios-ipa-requeue
+  cancel-in-progress: false
+
+jobs:
+  requeue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Requeue a build the runner pool dropped
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          head_sha=$(gh api "repos/$GH_REPO/commits/master" --jq .sha)
+          runs=$(gh api "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/runs?per_page=30")
+
+          alive=$(printf '%s' "$runs" | jq --arg h "$head_sha" \
+            '[.workflow_runs[] | select(.head_sha == $h and (.status == "queued" or .status == "in_progress"))] | length')
+          if [ "$alive" -gt 0 ]; then
+            echo "A run for $head_sha is still queued or running."
+            exit 0
+          fi
+
+          last=$(printf '%s' "$runs" | jq -r --arg h "$head_sha" \
+            '[.workflow_runs[] | select(.head_sha == $h)] | sort_by(.created_at) | last | .conclusion // "none"')
+
+          case "$last" in
+            success)
+              echo "$head_sha already has an IPA."
+              exit 0
+              ;;
+            cancelled)
+              echo "The last attempt for $head_sha was dropped before it started; requeueing."
+              ;;
+            *)
+              echo "The last attempt for $head_sha ended in $last, which is a real result; not requeueing."
+              exit 0
+              ;;
+          esac
+
+          gh api -X POST "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/dispatches" \
+            -f ref=master
