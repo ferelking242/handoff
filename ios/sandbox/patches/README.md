@@ -50,6 +50,12 @@ exempt host-managed services from the remaining poll heuristic.
   Allocation still fails when the refreshed sample is stale or under pressure.
   State publication and lazy-commit refusals do not enter the guest log,
   since callers can already hold its lock while copying into guest memory.
+- `0009-kernel-native-offload-darwin-spawn-chdir.patch` — call
+  `posix_spawn_file_actions_addchdir_np` when spawning an offloaded binary.
+  The un-suffixed spelling is glibc's and only reached Darwin in the macOS 26
+  SDK, so the host `ish`/`fakefsify` build fails to compile against older
+  Xcode SDKs (GitHub's `macos-15` image ships Xcode 16.4). iOS never compiles
+  this branch, since `HAS_POSIX_SPAWN` needs `TARGET_OS_OSX`.
 
 ## Rootfs compatibility overlay
 
