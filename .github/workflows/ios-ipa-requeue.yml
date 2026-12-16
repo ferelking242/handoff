@@ -37,7 +37,7 @@ jobs:
           runs=$(gh api "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/runs?per_page=30")
 
           alive=$(printf '%s' "$runs" | jq --arg h "$head_sha" \
-            '[.workflow_runs[] | select(.head_sha == $h and (.status == "queued" or .status == "in_progress"))] | length')
+            '[.workflow_runs[] | select(.head_sha == $h and .status != "completed")] | length')
           if [ "$alive" -gt 0 ]; then
             echo "A run for $head_sha is still queued or running."
             exit 0
@@ -61,6 +61,10 @@ jobs:
               exit 0
               ;;
             cancelled) ;;
+            none)
+              echo "No attempt for $head_sha has completed yet."
+              exit 0
+              ;;
             *)
               echo "The last attempt for $head_sha ended in $last_conclusion; that is a real result."
               exit 0
