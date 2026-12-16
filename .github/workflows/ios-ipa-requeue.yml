@@ -88,5 +88,7 @@ jobs:
           fi
 
           echo "Attempt $last_id never started ($attempts so far); requeueing $head_sha on $runner."
-          gh api -X POST "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/dispatches" \
-            -f ref=master -f runner="$runner"
+          # Inputs must go in a JSON body: form fields are rejected as unknown keys.
+          printf '{"ref":"master","inputs":{"runner":"%s"}}' "$runner" |
+            gh api -X POST "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/dispatches" \
+              --input -
