@@ -123,9 +123,11 @@ trap 'rm -rf "$work"' EXIT
 bundle="$(basename "$APP")"
 mkdir -p "$work/Payload"
 cp -R "$APP" "$work/Payload/$bundle"
-# A no-codesign build has neither, but a developer machine may.
-rm -rf "$work/Payload/$bundle/_CodeSignature"
-rm -f "$work/Payload/$bundle/embedded.mobileprovision"
+# A no-codesign build leaves the Flutter framework signatures behind; a
+# developer machine adds the app's own. Both would be stale after the IPA is
+# re-signed for a sideload, so drop every nested copy, not just the app's.
+find "$work/Payload" -type d -name _CodeSignature -prune -exec rm -rf {} +
+find "$work/Payload" -name embedded.mobileprovision -delete
 
 output_dir="$(dirname "$OUTPUT")"
 mkdir -p "$output_dir"
