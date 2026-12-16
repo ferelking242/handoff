@@ -98,6 +98,18 @@ jobs:
           restore-keys: |
             ish-ios-${{ runner.arch }}-
 
+      # Pods are pinned by Podfile.lock, so the resolved tree only changes when
+      # that file does; re-running `pod install` from scratch cost minutes.
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ios/Pods
+          key: pods-${{ runner.arch }}-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            pods-${{ runner.arch }}-
+
       - name: Read version
         id: version
         run: |
@@ -106,7 +118,9 @@ jobs:
           echo "Building $VERSION"
 
       - name: Fetch packages
-        run: flutter pub get
+        run: |
+          flutter precache --ios
+          flutter pub get
 
       - name: Analyse
         run: flutter analyze lib
@@ -116,7 +130,7 @@ jobs:
 
       - name: Build iOS
         run: |
-          flutter build ios --release --no-codesign \
+          flutter build ios --release --no-codesign --no-pub \
             --split-debug-info=build/ios-symbols
 
       - name: Package IPA
