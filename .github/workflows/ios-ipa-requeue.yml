@@ -31,7 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          MAX_ATTEMPTS: '8'
+          MAX_ATTEMPTS: '12'
         run: |
           head_sha=$(gh api "repos/$GH_REPO/commits/master" --jq .sha)
           runs=$(gh api "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/runs?per_page=30")
@@ -75,16 +75,6 @@ jobs:
             exit 0
           fi
 
-          # macos-15 and macos-14 are separate arm64 pools; when one stays dry the
-          # other often has capacity, and both build the same arm64 iOS 15 binary.
-          if [ $((attempts % 2)) -eq 0 ]; then
-            runner=macos-15
-          else
-            runner=macos-14
-          fi
-
-          echo "Attempt $last_id never started ($attempts so far); requeueing $head_sha on $runner."
-          # Inputs must go in a JSON body: form fields are rejected as unknown keys.
-          printf '{"ref":"master","inputs":{"runner":"%s"}}' "$runner" |
-            gh api -X POST "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/dispatches" \
-              --input -
+          echo "Attempt $last_id never started ($attempts so far); requeueing $head_sha."
+          gh api -X POST "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/dispatches" \
+            -f ref=master
