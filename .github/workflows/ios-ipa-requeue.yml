@@ -1,11 +1,15 @@
 name: Requeue the iOS IPA build
 
 # The arm64 macOS pool drops queued jobs after ~15 minutes without a runner,
-# and a dropped job shows up as a red run even though no step ever started.
-# This cheap ubuntu job re-dispatches the build for the current master commit
-# until one attempt actually gets a machine. Real build failures are left alone.
+# and a dropped job paints the run red even though no step ever started. This
+# cheap ubuntu job re-dispatches the build for the current master commit until
+# one attempt actually gets a machine. Attempts that ran and failed on their own
+# are left alone, and a commit stops being retried after MAX_ATTEMPTS tries.
 
 on:
+  workflow_run:
+    workflows: ['Build Handoff iOS IPA']
+    types: [completed]
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
@@ -27,6 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          MAX_ATTEMPTS: '8'
         run: |
           head_sha=$(gh api "repos/$GH_REPO/commits/master" --jq .sha)
           runs=$(gh api "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/runs?per_page=30")
@@ -38,22 +43,38 @@ jobs:
             exit 0
           fi
 
-          last=$(printf '%s' "$runs" | jq -r --arg h "$head_sha" \
-            '[.workflow_runs[] | select(.head_sha == $h)] | sort_by(.created_at) | last | .conclusion // "none"')
+          attempts=$(printf '%s' "$runs" | jq --arg h "$head_sha" \
+            '[.workflow_runs[] | select(.head_sha == $h)] | length')
+          if [ "$attempts" -ge "$MAX_ATTEMPTS" ]; then
+            echo "$head_sha already burned $attempts attempts; not requeueing."
+            exit 0
+          fi
 
-          case "$last" in
+          last=$(printf '%s' "$runs" | jq -c --arg h "$head_sha" \
+            '[.workflow_runs[] | select(.head_sha == $h)] | sort_by(.created_at) | last')
+          last_id=$(printf '%s' "$last" | jq -r '.id // empty')
+          last_conclusion=$(printf '%s' "$last" | jq -r '.conclusion // "none"')
+
+          case "$last_conclusion" in
             success)
               echo "$head_sha already has an IPA."
               exit 0
               ;;
-            cancelled)
-              echo "The last attempt for $head_sha was dropped before it started; requeueing."
-              ;;
+            cancelled) ;;
             *)
-              echo "The last attempt for $head_sha ended in $last, which is a real result; not requeueing."
+              echo "The last attempt for $head_sha ended in $last_conclusion; that is a real result."
               exit 0
               ;;
           esac
 
+          # A dropped run has no step with a conclusion: the machine never came up.
+          started=$(gh api "repos/$GH_REPO/actions/runs/$last_id/jobs" \
+            --jq '[.jobs[].steps[] | select(.conclusion != null)] | length')
+          if [ "$started" -gt 0 ]; then
+            echo "Attempt $last_id ran $started steps before it was cancelled; not a dropped runner."
+            exit 0
+          fi
+
+          echo "Attempt $last_id never started ($attempts so far); requeueing $head_sha."
           gh api -X POST "repos/$GH_REPO/actions/workflows/build-ios-ipa.yml/dispatches" \
             -f ref=master
