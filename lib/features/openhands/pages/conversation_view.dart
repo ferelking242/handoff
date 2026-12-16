@@ -994,14 +994,8 @@ class _AttachmentStrip extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: scheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(12),
-                  image: attachment.image == null
-                      ? null
-                      : DecorationImage(
-                          image: FileImage(File(attachment.path)),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
                 ),
+                clipBehavior: Clip.antiAlias,
                 alignment: Alignment.center,
                 child: attachment.image == null
                     ? Padding(
@@ -1017,7 +1011,13 @@ class _AttachmentStrip extends StatelessWidget {
                           ),
                         ),
                       )
-                    : null,
+                    : Image.file(
+                        File(attachment.path),
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
               ),
               Positioned(
                 top: -6,
