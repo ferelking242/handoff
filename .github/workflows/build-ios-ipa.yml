@@ -20,6 +20,14 @@ on:
         required: false
         default: ''
         type: string
+      runner:
+        description: 'arm64 macOS label to run on'
+        required: false
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-14
 
 # One build at a time per branch: the arm64 macOS pool is the bottleneck, so a
 # newer push replaces the pending run instead of queueing behind it. A run that
@@ -38,7 +46,7 @@ jobs:
     name: arm64 iOS 15 IPA
     # The iSH sandbox emulator has guest-arm64 gadgets for an arm64 host only,
     # and prepare_alpine_rootfs.sh runs the guest apk while packaging it.
-    runs-on: macos-15
+    runs-on: ${{ github.event.inputs.runner || 'macos-15' }}
     timeout-minutes: 120
     permissions:
       contents: write
