@@ -492,7 +492,7 @@ class OpenHandsApi {
     final base = _conversationBase(conversation);
     if (base.isEmpty) {
       throw OpenHandsApiException(
-        'This conversation has no live sandbox. Wake it up in OpenHands first.',
+        'This conversation has no sandbox running. Wake it from the chat first.',
       );
     }
     final uri = Uri.parse('$base/events/search').replace(
@@ -513,21 +513,34 @@ class OpenHandsApi {
     );
   }
 
+  /// The `content` array a user turn carries. Images travel inline as data
+  /// URLs because the sandbox cannot read a path from the phone.
+  static List<Map<String, dynamic>> userContent(
+    String text, {
+    List<HandoffOutgoingImage> images = const [],
+  }) => [
+    if (text.isNotEmpty) {'type': 'text', 'text': text},
+    for (final image in images)
+      {
+        'type': 'image',
+        'image_urls': [image.dataUrl],
+      },
+  ];
+
   Future<void> sendMessage(
     OpenHandsConversation conversation,
-    String text,
-  ) async {
+    String text, {
+    List<HandoffOutgoingImage> images = const [],
+  }) async {
     final base = _conversationBase(conversation);
     if (base.isEmpty) {
       throw OpenHandsApiException(
-        'This conversation has no live sandbox. Wake it up in OpenHands first.',
+        'This conversation has no sandbox running. Wake it from the chat first.',
       );
     }
     await _postJson(Uri.parse('$base/events'), {
       'role': 'user',
-      'content': [
-        {'type': 'text', 'text': text},
-      ],
+      'content': userContent(text, images: images),
       'run': true,
     }, headers: _sessionHeaders(conversation));
   }

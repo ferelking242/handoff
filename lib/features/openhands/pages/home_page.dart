@@ -5,6 +5,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/services/mobile_background.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../icons/broken_icons.dart';
 import '../../../shared/animations/widgets.dart';
@@ -127,16 +128,27 @@ class _OpenHandsHomePageState extends State<OpenHandsHomePage>
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getBool('handoff.background_prompted') == true) return;
     await prefs.setBool('handoff.background_prompted', true);
-    await NotificationService.ensureAndroidNotificationsPermission();
+    final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
+    if (isIOS) {
+      await MobileBackgroundCoordinator.instance.requestPermission(
+        'notifications',
+      );
+    } else {
+      await NotificationService.ensureAndroidNotificationsPermission();
+    }
     if (!mounted) return;
     final open = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Keep Handoff alive'),
-        content: const Text(
-          'Android can stop background apps. Allow battery exemption, '
-          'notifications and autostart so conversations keep syncing and '
-          'agent alerts arrive.',
+        content: Text(
+          isIOS
+              ? 'iOS pauses Handoff as soon as you leave it. Allow '
+                    'notifications so a finished or failed turn still reaches '
+                    'you, and keep the app open while an agent is working.'
+              : 'Android can stop background apps. Allow battery exemption, '
+                    'notifications and autostart so conversations keep '
+                    'syncing and agent alerts arrive.',
         ),
         actions: [
           TextButton(
@@ -145,7 +157,7 @@ class _OpenHandsHomePageState extends State<OpenHandsHomePage>
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Open settings'),
+            child: Text(isIOS ? 'Notifications' : 'Open settings'),
           ),
         ],
       ),
@@ -180,6 +192,7 @@ class _OpenHandsHomePageState extends State<OpenHandsHomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
     final provider = context.read<OpenHandsProvider>();
+    provider.handleAppResumed();
     unawaited(provider.refreshConversations());
     unawaited(provider.syncAllHistories(silent: true));
   }

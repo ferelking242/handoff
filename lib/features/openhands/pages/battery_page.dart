@@ -62,58 +62,48 @@ class _OpenHandsBatteryPageState extends State<OpenHandsBatteryPage>
     final provider = context.watch<OpenHandsProvider>();
     final status = _background.status;
     final scheme = Theme.of(context).colorScheme;
+    final isIOS = defaultTargetPlatform == TargetPlatform.iOS;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Background & battery')),
+      appBar: AppBar(
+        title: Text(isIOS ? 'Background & alerts' : 'Background & battery'),
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: scheme.primaryContainer.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(Broken.battery_charging, color: scheme.primary),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    'Handoff keeps one foreground service alive so its '
-                    'OpenHands sockets and history sync continue while the '
-                    'screen is off. Exempting the app from battery '
-                    'optimisation and allowing autostart is the maximum '
-                    'Android lets an app request.',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.45,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          _Intro(
+            icon: isIOS ? Broken.mobile : Broken.battery_charging,
+            text: isIOS
+                ? 'iOS suspends the app a few seconds after you leave it, so the '
+                      'OpenHands stream only runs while Handoff is open. Turns '
+                      'that finish in the background arrive as a notification, '
+                      'and the stream reconnects as soon as you come back.'
+                : 'Handoff keeps one foreground service alive so its '
+                      'OpenHands sockets and history sync continue while the '
+                      'screen is off. Exempting the app from battery '
+                      'optimisation and allowing autostart is the maximum '
+                      'Android lets an app request.',
           ),
           const SizedBox(height: 18),
-          _SectionLabel('STATUS'),
+          const _SectionLabel('STATUS'),
           _Card(
             children: [
-              _StatusRow(
-                icon: Broken.play_circle,
-                label: 'Foreground service',
-                value: status.flag('foregroundServiceActive')
-                    ? 'Running'
-                    : 'Stopped',
-                good: status.flag('foregroundServiceActive'),
-              ),
-              _StatusRow(
-                icon: Broken.battery_full,
-                label: 'Battery optimisation',
-                value: status.flag('batteryExempt') ? 'Exempt' : 'Optimised',
-                good: status.flag('batteryExempt'),
-              ),
+              if (!isIOS)
+                _StatusRow(
+                  icon: Broken.play_circle,
+                  label: 'Foreground service',
+                  value: status.flag('foregroundServiceActive')
+                      ? 'Running'
+                      : 'Stopped',
+                  good: status.flag('foregroundServiceActive'),
+                ),
+              if (!isIOS)
+                _StatusRow(
+                  icon: Broken.battery_full,
+                  label: 'Battery optimisation',
+                  value: status.flag('batteryExempt') ? 'Exempt' : 'Optimised',
+                  good: status.flag('batteryExempt'),
+                ),
               _StatusRow(
                 icon: Broken.notification,
                 label: 'Notifications',
@@ -134,40 +124,59 @@ class _OpenHandsBatteryPageState extends State<OpenHandsBatteryPage>
                 value: '${provider.conversations.length}',
                 good: true,
               ),
+              if (isIOS)
+                _StatusRow(
+                  icon: Broken.play_circle,
+                  label: 'Live stream',
+                  value: provider.active == null
+                      ? 'No conversation open'
+                      : provider.activeSandboxOffline
+                      ? 'Sandbox asleep'
+                      : 'Streaming',
+                  good:
+                      provider.active != null &&
+                      !provider.activeSandboxOffline,
+                ),
             ],
           ),
           const SizedBox(height: 18),
-          _SectionLabel('PERMISSIONS'),
+          const _SectionLabel('PERMISSIONS'),
           _Card(
             children: [
-              _ActionRow(
-                icon: Broken.battery_full,
-                label: 'Ignore battery optimisation',
-                detail: status.flag('batteryExempt')
-                    ? 'Already exempt'
-                    : 'Tap to open the Android prompt',
-                onTap: () => _permission('battery'),
-              ),
+              if (!isIOS)
+                _ActionRow(
+                  icon: Broken.battery_full,
+                  label: 'Ignore battery optimisation',
+                  detail: status.flag('batteryExempt')
+                      ? 'Already exempt'
+                      : 'Tap to open the Android prompt',
+                  onTap: () => _permission('battery'),
+                ),
               _ActionRow(
                 icon: Broken.notification,
                 label: 'Allow notifications',
                 detail: status.flag('notificationsAuthorized')
                     ? 'Already allowed'
+                    : isIOS
+                    ? 'Needed for finished/failed alerts while the app is closed'
                     : 'Needed for agent finished/failed alerts',
                 onTap: () => _permission('notifications'),
               ),
-              _ActionRow(
-                icon: Broken.mobile,
-                label: 'Autostart settings',
-                detail: status.text('manufacturer').isEmpty
-                    ? 'OEM background startup page'
-                    : status.text('manufacturer'),
-                onTap: () => _open('autostart'),
-              ),
+              if (!isIOS)
+                _ActionRow(
+                  icon: Broken.mobile,
+                  label: 'Autostart settings',
+                  detail: status.text('manufacturer').isEmpty
+                      ? 'OEM background startup page'
+                      : status.text('manufacturer'),
+                  onTap: () => _open('autostart'),
+                ),
               _ActionRow(
                 icon: Broken.setting,
-                label: 'App system settings',
-                detail: 'Battery, data and notification controls',
+                label: isIOS ? 'Open iOS Settings' : 'App system settings',
+                detail: isIOS
+                    ? 'Notifications, background app refresh and data'
+                    : 'Battery, data and notification controls',
                 onTap: () => _open('app'),
               ),
               _ActionRow(
@@ -180,12 +189,51 @@ class _OpenHandsBatteryPageState extends State<OpenHandsBatteryPage>
           ),
           const SizedBox(height: 16),
           Text(
-            'If Android still force-stops the app, reopen Handoff once. '
-            'The next sync restarts the service automatically.',
+            isIOS
+                ? 'If alerts never arrive, check Settings → Notifications → '
+                      'Kelivo, then reopen Handoff so the stream reconnects.'
+                : 'If Android still force-stops the app, reopen Handoff once. '
+                      'The next sync restarts the service automatically.',
             style: TextStyle(
               fontSize: 11.5,
               height: 1.4,
               color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Intro extends StatelessWidget {
+  const _Intro({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: scheme.primary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.45,
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ),
         ],

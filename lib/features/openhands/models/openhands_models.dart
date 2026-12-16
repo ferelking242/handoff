@@ -286,16 +286,19 @@ class QueuedPrompt {
     required this.id,
     required this.text,
     required this.createdAt,
+    this.images = const [],
   });
 
   final String id;
   final String text;
   final DateTime createdAt;
+  final List<HandoffOutgoingImage> images;
 
   QueuedPrompt copyWith({String? text}) => QueuedPrompt(
     id: id,
     text: text ?? this.text,
     createdAt: createdAt,
+    images: images,
   );
 }
 
@@ -521,4 +524,19 @@ String describeObservation(Map<String, dynamic> observation) {
     if (error != null) buffer.write(error.toString());
   }
   return buffer.toString().trim();
+}
+
+/// One image the composer attaches to a user turn.
+class HandoffOutgoingImage {
+  const HandoffOutgoingImage({
+    required this.name,
+    required this.mime,
+    required this.bytes,
+  });
+
+  final String name;
+  final String mime;
+  final List<int> bytes;
+
+  String get dataUrl => 'data:$mime;base64,${base64Encode(bytes)}';
 }

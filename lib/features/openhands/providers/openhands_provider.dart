@@ -64,6 +64,16 @@ class OpenHandsProvider extends ChangeNotifier {
   OpenHandsConversation? _active;
   OpenHandsConversation? get active => _active;
 
+  /// True while a wake request is in flight, so the composer can show it.
+  bool get sandboxWaking => _sandboxWaking;
+
+  /// True when the active conversation has no reachable agent server.
+  bool get activeSandboxOffline {
+    final current = _active;
+    if (current == null) return false;
+    return !current.canStream || current.isPaused || current.isStarting;
+  }
+
   List<HandoffTimelineItem> _timeline = const [];
   List<HandoffTimelineItem> get timeline => _timeline;
 
@@ -97,6 +107,9 @@ class OpenHandsProvider extends ChangeNotifier {
   Timer? _deviceTimer;
   int _deviceGeneration = 0;
   Timer? _socketRetryTimer;
+  Timer? _streamWatchdog;
+  int _socketAttempt = 0;
+  bool _sandboxWaking = false;
   WebSocketChannel? _socket;
   int _socketGeneration = 0;
   int _lastSeq = -1;
@@ -1120,6 +1133,8 @@ class OpenHandsProvider extends ChangeNotifier {
     _rebuildTimeline();
     notifyListeners();
 
+    _socketAttempt = 0;
+    _startStreamWatchdog();
     if (conversation.canStream) {
       _connectSocket(conversation, generation);
     }
@@ -1304,7 +1319,7 @@ class OpenHandsProvider extends ChangeNotifier {
     if (generation != _socketGeneration) return;
     if (!conversation.canStream) {
       _timelineError =
-          'This conversation has no live sandbox. Wake it in OpenHands first.';
+          'This conversation has no sandbox running. Tap Start to wake it.';
       _timelineLoading = false;
       notifyListeners();
       return;
@@ -1323,6 +1338,8 @@ class OpenHandsProvider extends ChangeNotifier {
                   !identical(_socket, socket)) {
                 return;
               }
+              _socketAttempt = 0;
+              _timelineError = null;
               final key = conversation.sessionApiKey;
               if (key != null && key.isNotEmpty) {
                 socket.sink.add(
@@ -1362,11 +1379,80 @@ class OpenHandsProvider extends ChangeNotifier {
       debugPrint('OpenHands socket closed: $error');
     }
     _socketRetryTimer?.cancel();
-    _socketRetryTimer = Timer(const Duration(seconds: 2), () {
+    // Back off instead of hammering a sandbox that is still asleep: 0.6s,
+    // 1.5s, 3s, then every 6s, which keeps a wake visible within a second of
+    // the socket becoming reachable.
+    const delays = [
+      Duration(milliseconds: 600),
+      Duration(milliseconds: 1500),
+      Duration(seconds: 3),
+      Duration(seconds: 6),
+    ];
+    final attempt = _socketAttempt++;
+    final delay = delays[attempt.clamp(0, delays.length - 1)];
+    _socketRetryTimer = Timer(delay, () {
       if (generation == _socketGeneration && _active?.id == conversation.id) {
         _connectSocket(conversation, generation);
       }
     });
+  }
+
+  /// iOS suspends sockets and timers while the app is in the background, so a
+  /// conversation that was open when the phone locked keeps a dead stream
+  /// until something reconnects it. Poll only while the socket is missing, so
+  /// a healthy stream is never touched.
+  void _startStreamWatchdog() {
+    _streamWatchdog?.cancel();
+    _streamWatchdog = Timer.periodic(const Duration(seconds: 5), (_) {
+      final active = _active;
+      if (active == null) {
+        _stopStreamWatchdog();
+        return;
+      }
+      if (!isSignedIn || !_networkAvailable) return;
+      if (_socket != null || _historyLoading) return;
+      if (!active.canStream) return;
+      _connectSocket(active, _socketGeneration);
+    });
+  }
+
+  void _stopStreamWatchdog() {
+    _streamWatchdog?.cancel();
+    _streamWatchdog = null;
+  }
+
+  /// Called when the app returns to the foreground.
+  void handleAppResumed() {
+    if (!isSignedIn || !_networkAvailable) return;
+    final active = _active;
+    if (active == null) return;
+    _socketAttempt = 0;
+    _startStreamWatchdog();
+    unawaited(_refreshActiveConversation(active, _socketGeneration));
+    if (!_historyLoaded) {
+      unawaited(_loadAllEvents(active, _socketGeneration));
+    }
+  }
+
+  /// Wakes the sandbox behind the open conversation, polling until it answers.
+  Future<bool> wakeActiveSandbox() async {
+    final current = _active;
+    if (current == null || _sandboxWaking) return false;
+    _sandboxWaking = true;
+    _timelineError = null;
+    notifyListeners();
+    try {
+      return await resumeConversation(current);
+    } finally {
+      _sandboxWaking = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> pauseActiveSandbox() async {
+    final current = _active;
+    if (current == null) return false;
+    return pauseConversation(current);
   }
 
   void _handleSocketFrame(
@@ -1553,6 +1639,7 @@ class OpenHandsProvider extends ChangeNotifier {
 
   void closeConversation() {
     _socketGeneration++;
+    _stopStreamWatchdog();
     _cancelSocket();
     _active = null;
     _events.clear();
@@ -1596,31 +1683,39 @@ class OpenHandsProvider extends ChangeNotifier {
   // Sending and conversation actions
   // ---------------------------------------------------------------------
 
-  Future<bool> sendMessage(String text) async =>
-      await submitMessage(text) != OpenHandsSendOutcome.rejected;
+  Future<bool> sendMessage(
+    String text, {
+    List<HandoffOutgoingImage> images = const [],
+  }) async =>
+      await submitMessage(text, images: images) !=
+      OpenHandsSendOutcome.rejected;
 
-  Future<OpenHandsSendOutcome> submitMessage(String text) async {
+  Future<OpenHandsSendOutcome> submitMessage(
+    String text, {
+    List<HandoffOutgoingImage> images = const [],
+  }) async {
     final current = _active;
     final trimmed = text.trim();
-    if (current == null || trimmed.isEmpty) {
+    if (current == null || (trimmed.isEmpty && images.isEmpty)) {
       return OpenHandsSendOutcome.rejected;
     }
 
     final queue = _queueFor(current.id);
     if (_sending || agentRunning || queue.isNotEmpty) {
-      _enqueuePrompt(current.id, trimmed);
+      _enqueuePrompt(current.id, trimmed, images);
       if (!_sending && !agentRunning) unawaited(_drainQueue());
       return OpenHandsSendOutcome.queued;
     }
 
-    final sent = await _deliverMessage(current, trimmed);
+    final sent = await _deliverMessage(current, trimmed, images);
     return sent ? OpenHandsSendOutcome.sent : OpenHandsSendOutcome.rejected;
   }
 
   Future<bool> _deliverMessage(
     OpenHandsConversation current,
-    String trimmed,
-  ) async {
+    String trimmed, [
+    List<HandoffOutgoingImage> images = const [],
+  ]) async {
     _sending = true;
     final optimistic = HandoffTimelineItem(
       id: 'local-${DateTime.now().microsecondsSinceEpoch}',
@@ -1641,9 +1736,7 @@ class OpenHandsProvider extends ChangeNotifier {
           socket.sink.add(
             jsonEncode({
               'role': 'user',
-              'content': [
-                {'type': 'text', 'text': trimmed},
-              ],
+              'content': OpenHandsApi.userContent(trimmed, images: images),
               'run': true,
             }),
           );
@@ -1653,7 +1746,7 @@ class OpenHandsProvider extends ChangeNotifier {
         }
       }
       if (!sent) {
-        await _api.sendMessage(current, trimmed);
+        await _api.sendMessage(current, trimmed, images: images);
       }
       _active = _active?.copyWith(executionStatus: 'RUNNING');
       _sending = false;
@@ -1672,11 +1765,16 @@ class OpenHandsProvider extends ChangeNotifier {
   List<QueuedPrompt> _queueFor(String conversationId) =>
       _queuedPrompts.putIfAbsent(conversationId, () => <QueuedPrompt>[]);
 
-  void _enqueuePrompt(String conversationId, String text) {
+  void _enqueuePrompt(
+    String conversationId,
+    String text, [
+    List<HandoffOutgoingImage> images = const [],
+  ]) {
     _queueFor(conversationId).add(
       QueuedPrompt(
         id: 'queued-${DateTime.now().microsecondsSinceEpoch}',
         text: text,
+        images: images,
         createdAt: DateTime.now(),
       ),
     );
@@ -1760,7 +1858,7 @@ class OpenHandsProvider extends ChangeNotifier {
     _drainingQueue = true;
     final next = queue.first;
     try {
-      final sent = await _deliverMessage(current, next.text);
+      final sent = await _deliverMessage(current, next.text, next.images);
       if (sent) {
         queue.removeWhere((prompt) => prompt.id == next.id);
       } else {

@@ -1,10 +1,17 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 import '../../../core/models/chat_input_data.dart';
 import '../../../core/models/chat_message.dart';
 import '../../../icons/broken_icons.dart';
+import '../../../shared/widgets/snackbar.dart';
 import '../../../theme/app_font_weights.dart';
 import '../../chat/widgets/chat_message_widget.dart';
 import '../../home/widgets/chat_input_bar.dart';
@@ -33,6 +40,8 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
   bool _atBottom = true;
   bool _atTop = true;
   String? _activeId;
+  final List<_HandoffAttachment> _attachments = [];
+  bool _pickingAttachment = false;
 
   @override
   void initState() {
@@ -87,15 +96,106 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
 
   Future<ChatInputSubmissionResult> _send(ChatInputData data) async {
     final text = data.text.trim();
-    if (text.isEmpty) return ChatInputSubmissionResult.rejected;
+    final attachments = List<_HandoffAttachment>.of(_attachments);
+    if (text.isEmpty && attachments.isEmpty) {
+      return ChatInputSubmissionResult.rejected;
+    }
     final provider = context.read<OpenHandsProvider>();
-    final outcome = await provider.submitMessage(text);
-    if (outcome != OpenHandsSendOutcome.rejected) _scrollToBottom();
+    final images = [
+      for (final attachment in attachments)
+        if (attachment.image != null) attachment.image!,
+    ];
+    final outcome = await provider.submitMessage(
+      _withAttachmentNote(text, attachments),
+      images: images,
+    );
+    if (outcome != OpenHandsSendOutcome.rejected) {
+      if (mounted) setState(_attachments.clear);
+      _scrollToBottom();
+    }
     return switch (outcome) {
       OpenHandsSendOutcome.sent => ChatInputSubmissionResult.sent,
       OpenHandsSendOutcome.queued => ChatInputSubmissionResult.queued,
       OpenHandsSendOutcome.rejected => ChatInputSubmissionResult.rejected,
     };
+  }
+
+  /// Files cannot cross into the sandbox as paths, so the prompt carries their
+  /// names and, for small text files, the contents themselves.
+  String _withAttachmentNote(String text, List<_HandoffAttachment> attachments) {
+    if (attachments.isEmpty) return text;
+    final buffer = StringBuffer(text);
+    for (final attachment in attachments) {
+      if (attachment.image != null) continue;
+      if (buffer.isNotEmpty) buffer.write('\n\n');
+      final content = attachment.text;
+      if (content != null) {
+        buffer
+          ..writeln('Attached file `${attachment.name}`:')
+          ..writeln('```')
+          ..writeln(content)
+          ..write('```');
+      } else {
+        buffer.write(
+          'Attached file `${attachment.name}` '
+          '(${attachment.sizeLabel}) — the sandbox cannot read this format, '
+          'so ask me for the part you need.',
+        );
+      }
+    }
+    return buffer.toString().trim();
+  }
+
+  Future<void> _pickPhotos() => _pick(
+    () async {
+      final files = await ImagePicker().pickMultiImage();
+      return [for (final file in files) file.path];
+    },
+  );
+
+  Future<void> _pickCamera() => _pick(
+    () async {
+      final file = await ImagePicker().pickImage(source: ImageSource.camera);
+      return file == null ? const <String>[] : [file.path];
+    },
+  );
+
+  Future<void> _pickFiles() => _pick(
+    () async {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: true,
+      );
+      if (result == null) return const <String>[];
+      return [
+        for (final file in result.files)
+          if (file.path != null) file.path!,
+      ];
+    },
+  );
+
+  Future<void> _pick(Future<List<String>> Function() pick) async {
+    if (_pickingAttachment) return;
+    _pickingAttachment = true;
+    try {
+      final paths = await pick();
+      final loaded = <_HandoffAttachment>[];
+      for (final path in paths) {
+        final attachment = await _HandoffAttachment.load(path);
+        if (attachment != null) loaded.add(attachment);
+      }
+      if (!mounted || loaded.isEmpty) return;
+      setState(() => _attachments.addAll(loaded));
+    } catch (error) {
+      if (!mounted) return;
+      showAppSnackBar(
+        context,
+        message: 'Could not attach that file: $error',
+        type: NotificationType.error,
+      );
+    } finally {
+      _pickingAttachment = false;
+    }
   }
 
   void _openModelSettings() {
@@ -235,6 +335,29 @@ class _OpenHandsConversationViewState extends State<OpenHandsConversationView> {
               style: TextStyle(fontSize: 12, color: scheme.error),
             ),
           ),
+        if (provider.activeSandboxOffline)
+          _SandboxBanner(
+            provider: provider,
+            onWake: () => provider.wakeActiveSandbox(),
+          ),
+        if (_attachments.isNotEmpty)
+          _AttachmentStrip(
+            attachments: _attachments,
+            onRemove: (index) => setState(() => _attachments.removeAt(index)),
+          ),
+        _ComposerActions(
+          waking: provider.sandboxWaking,
+          sandboxOffline: provider.activeSandboxOffline,
+          running: provider.agentRunning,
+          picking: _pickingAttachment,
+          onWake: () => provider.wakeActiveSandbox(),
+          onPause: () => provider.agentRunning
+              ? provider.stopAgent()
+              : provider.pauseActiveSandbox(),
+          onPhotos: _pickPhotos,
+          onCamera: _pickCamera,
+          onFiles: _pickFiles,
+        ),
         OpenHandsQueuedPromptsTray(
           prompts: provider.queuedPrompts,
           paused: provider.queuePaused,
@@ -582,4 +705,340 @@ String formatRelative(DateTime? time) {
   if (diff.inHours < 24) return '${diff.inHours}h';
   if (diff.inDays < 7) return '${diff.inDays}d';
   return DateFormat.MMMd().format(time);
+}
+
+/// One file the composer will send with the next turn.
+class _HandoffAttachment {
+  const _HandoffAttachment({
+    required this.path,
+    required this.name,
+    required this.size,
+    this.image,
+    this.text,
+  });
+
+  final String path;
+  final String name;
+  final int size;
+  final HandoffOutgoingImage? image;
+  final String? text;
+
+  static const _imageMimes = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.bmp': 'image/bmp',
+    '.heic': 'image/heic',
+    '.heif': 'image/heif',
+  };
+
+  static const _textExtensions = {
+    '.txt',
+    '.md',
+    '.json',
+    '.yaml',
+    '.yml',
+    '.dart',
+    '.py',
+    '.js',
+    '.ts',
+    '.html',
+    '.css',
+    '.csv',
+    '.xml',
+    '.sh',
+    '.log',
+  };
+
+  String get sizeLabel {
+    if (size < 1024) return '$size B';
+    if (size < 1024 * 1024) return '${(size / 1024).toStringAsFixed(0)} KB';
+    return '${(size / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  static Future<_HandoffAttachment?> load(String path) async {
+    final file = File(path);
+    if (!await file.exists()) return null;
+    final bytes = await file.readAsBytes();
+    final name = p.basename(path);
+    final extension = p.extension(path).toLowerCase();
+    final mime = _imageMimes[extension];
+    if (mime != null) {
+      return _HandoffAttachment(
+        path: path,
+        name: name,
+        size: bytes.length,
+        image: HandoffOutgoingImage(name: name, mime: mime, bytes: bytes),
+      );
+    }
+    final inlineText =
+        _textExtensions.contains(extension) && bytes.length <= 48 * 1024
+        ? utf8.decode(bytes, allowMalformed: true)
+        : null;
+    return _HandoffAttachment(
+      path: path,
+      name: name,
+      size: bytes.length,
+      text: inlineText,
+    );
+  }
+}
+
+/// Explains why the timeline is not streaming and offers the wake action.
+class _SandboxBanner extends StatelessWidget {
+  const _SandboxBanner({required this.provider, required this.onWake});
+
+  final OpenHandsProvider provider;
+  final VoidCallback onWake;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final conversation = provider.active;
+    if (conversation == null) return const SizedBox.shrink();
+    final waking = provider.sandboxWaking || conversation.isStarting;
+    final canWake = conversation.canResume;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+        decoration: BoxDecoration(
+          color: scheme.secondaryContainer.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              waking ? Broken.clock : Broken.moon,
+              size: 18,
+              color: scheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                waking
+                    ? 'Waking the sandbox…'
+                    : canWake
+                    ? 'This conversation has no sandbox running.'
+                    : 'This conversation has no sandbox attached.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.35,
+                  color: scheme.onSecondaryContainer,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (waking)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else if (canWake)
+              FilledButton.tonal(
+                onPressed: onWake,
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                child: const Text('Start'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Composer actions: sandbox play/pause and attachments.
+class _ComposerActions extends StatelessWidget {
+  const _ComposerActions({
+    required this.waking,
+    required this.sandboxOffline,
+    required this.running,
+    required this.picking,
+    required this.onWake,
+    required this.onPause,
+    required this.onPhotos,
+    required this.onCamera,
+    required this.onFiles,
+  });
+
+  final bool waking;
+  final bool sandboxOffline;
+  final bool running;
+  final bool picking;
+  final VoidCallback onWake;
+  final VoidCallback onPause;
+  final VoidCallback onPhotos;
+  final VoidCallback onCamera;
+  final VoidCallback onFiles;
+
+  Future<void> _openAttachSheet(BuildContext context) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Broken.gallery),
+              title: const Text('Photo library'),
+              onTap: () => Navigator.of(sheetContext).pop('photos'),
+            ),
+            ListTile(
+              leading: const Icon(Broken.camera),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.of(sheetContext).pop('camera'),
+            ),
+            ListTile(
+              leading: const Icon(Broken.document),
+              title: const Text('Choose a file'),
+              onTap: () => Navigator.of(sheetContext).pop('files'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    switch (choice) {
+      case 'photos':
+        onPhotos();
+      case 'camera':
+        onCamera();
+      case 'files':
+        onFiles();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 2),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: sandboxOffline
+                ? 'Start the sandbox'
+                : running
+                ? 'Stop the agent'
+                : 'Pause the sandbox',
+            onPressed: waking ? null : (sandboxOffline ? onWake : onPause),
+            icon: waking
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    sandboxOffline
+                        ? Broken.play_circle
+                        : running
+                        ? Broken.stop_circle
+                        : Broken.pause_circle,
+                    size: 22,
+                    color: sandboxOffline || running
+                        ? scheme.primary
+                        : scheme.onSurfaceVariant,
+                  ),
+          ),
+          IconButton(
+            tooltip: 'Attach photos or files',
+            onPressed: picking ? null : () => _openAttachSheet(context),
+            icon: Icon(
+              Broken.paperclip,
+              size: 21,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const Spacer(),
+        ],
+      ),
+    );
+  }
+}
+
+class _AttachmentStrip extends StatelessWidget {
+  const _AttachmentStrip({required this.attachments, required this.onRemove});
+
+  final List<_HandoffAttachment> attachments;
+  final ValueChanged<int> onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 62,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+        itemCount: attachments.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final attachment = attachments[index];
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                  image: attachment.image == null
+                      ? null
+                      : DecorationImage(
+                          image: FileImage(File(attachment.path)),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
+                ),
+                alignment: Alignment.center,
+                child: attachment.image == null
+                    ? Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Text(
+                          attachment.name,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 9,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+              Positioned(
+                top: -6,
+                right: -6,
+                child: GestureDetector(
+                  onTap: () => onRemove(index),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: scheme.surface,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: scheme.outlineVariant),
+                    ),
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      Broken.close_circle,
+                      size: 15,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
