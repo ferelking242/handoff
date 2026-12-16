@@ -60,22 +60,18 @@ jobs:
               echo "$head_sha already has an IPA."
               exit 0
               ;;
-            cancelled) ;;
             none)
               echo "No attempt for $head_sha has completed yet."
               exit 0
               ;;
-            *)
-              echo "The last attempt for $head_sha ended in $last_conclusion; that is a real result."
-              exit 0
-              ;;
           esac
 
-          # A dropped run has no step with a conclusion: the machine never came up.
+          # A dropped job never runs a step, whatever conclusion the run itself
+          # reports: GitHub paints it as a failure, not as a cancellation.
           started=$(gh api "repos/$GH_REPO/actions/runs/$last_id/jobs" \
-            --jq '[.jobs[].steps[] | select(.conclusion != null)] | length')
+            --jq '[.jobs[] | (.steps // [])[] | select(.conclusion != null)] | length')
           if [ "$started" -gt 0 ]; then
-            echo "Attempt $last_id ran $started steps before it was cancelled; not a dropped runner."
+            echo "Attempt $last_id ran $started steps and ended in $last_conclusion; that is a real result."
             exit 0
           fi
 
