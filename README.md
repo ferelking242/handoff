@@ -77,8 +77,18 @@ flutter build ios --release --no-codesign --split-debug-info=build/ios-symbols
 tool/ios/make_ipa.sh build/ios/iphoneos/Runner.app out/handoff-ios15-arm64.ipa
 ```
 
+The workflow runs on `macos-15`, because the iSH guest emulator needs an arm64
+host. Its toolchain is Xcode 16.4, which ships the iOS 18.5 SDK: anything newer
+than that SDK (`WKWebView.obscuredContentInsets`, `UIGlassEffect`,
+`UIVisualEffectView.cornerConfiguration`) is fenced behind
+`#if compiler(>=6.2)`, the Xcode 26 toolchain, with the pre-26 behaviour kept
+as the fallback. `@available(iOS 26.0, *)` alone is not enough — it hides the
+call at runtime but still needs the declaration at compile time.
+
 Sideload the IPA with Sideloadly, AltStore or TrollStore, which re-sign it for
 your own Apple ID. The build is unsigned, so nothing here needs a certificate.
+Every `_CodeSignature` inside the bundle is removed first, including the ones
+Flutter's own frameworks carry, so the re-sign cannot inherit a stale one.
 
 ## What was removed
 
