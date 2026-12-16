@@ -38,6 +38,7 @@ final class BrowserViewportInsetsBridge {
       }
     }
 
+#if compiler(>=6.2)
     @available(iOS 26.0, *)
     func apply(top: CGFloat, bottom: CGFloat) {
       guard let view else { return }
@@ -70,6 +71,13 @@ final class BrowserViewportInsetsBridge {
         scrollView.contentOffset.y = nextBottom + max(0, overscroll)
       }
     }
+#else
+    func apply(top: CGFloat, bottom: CGFloat) {
+      self.top = top
+      self.bottom = bottom
+      synchronizeScrollInset()
+    }
+#endif
 
     private func synchronizeScrollInset(restoring offset: CGPoint? = nil) {
       guard let scrollView = view?.scrollView else { return }
@@ -93,6 +101,7 @@ final class BrowserViewportInsetsBridge {
     func restore() {
       scrollInsetObservation?.invalidate()
       scrollInsetObservation = nil
+#if compiler(>=6.2)
       if #available(iOS 26.0, *), let view {
         let scrollView = view.scrollView
         let topDelta = originalInsets.top - view.obscuredContentInsets.top
@@ -106,6 +115,7 @@ final class BrowserViewportInsetsBridge {
           scrollView.contentOffset.y = previousOffset - topDelta
         }
       }
+#endif
     }
   }
   private var leases: [ObjectIdentifier: Lease] = [:]
@@ -174,10 +184,12 @@ final class BrowserViewportInsetsBridge {
     let bounds = view.bounds
     var top: CGFloat = 0
     var bottom: CGFloat = 0
+#if compiler(>=6.2)
     if #available(iOS 26.0, *) {
       top = min(max(0, view.obscuredContentInsets.top), bounds.height)
       bottom = min(max(0, view.obscuredContentInsets.bottom), bounds.height - top)
     }
+#endif
     guard top + bottom < bounds.height else { return nil }
     return ["x": Double(bounds.minX), "y": Double(bounds.minY + top),
             "width": Double(bounds.width), "height": Double(bounds.height - top - bottom),
@@ -185,6 +197,7 @@ final class BrowserViewportInsetsBridge {
   }
 
   private func apply(_ values: [String: Any]) -> Bool {
+#if compiler(>=6.2)
     guard #available(iOS 26.0, *),
           let window, !window.isHidden,
           let owner = values["owner"] as? String, !owner.isEmpty,
@@ -223,6 +236,10 @@ final class BrowserViewportInsetsBridge {
       lease.apply(top: CGFloat(top), bottom: CGFloat(bottom))
     }
     return true
+#else
+    _ = values
+    return false
+#endif
   }
 
   private func release(owner requestedOwner: String? = nil) {
@@ -427,6 +444,8 @@ private final class BrowserGlassSurface: UIView {
         material.backgroundColor = .systemBackground
       } else {
         material.backgroundColor = .clear
+        var appliedGlass = false
+#if compiler(>=6.2)
         if #available(iOS 26.0, *), style == "liquid" {
           let glass = UIGlassEffect(style: clear ? .clear : .regular)
           // Keep dark chrome consistently dark over bright webpages. Flutter
@@ -438,7 +457,10 @@ private final class BrowserGlassSurface: UIView {
           // never receives or synthesizes UITouch events.
           glass.isInteractive = false
           material.effect = glass
-        } else {
+          appliedGlass = true
+        }
+#endif
+        if !appliedGlass {
           material.effect = UIBlurEffect(
             style: style == "frosted" ? .systemMaterial : .systemUltraThinMaterial)
         }
@@ -480,6 +502,8 @@ private final class BrowserGlassSurface: UIView {
   }
 
   private func updateCorners() {
+    var glassCorners = false
+#if compiler(>=6.2)
     if #available(iOS 26.0, *), material.effect is UIGlassEffect {
       guard configuredGlassRadius != radius else { return }
       configuredGlassRadius = radius
@@ -489,7 +513,10 @@ private final class BrowserGlassSurface: UIView {
       // UIKit resolves the capsule against changing bounds. Do not allocate
       // another configuration for every Flutter platform-view layout.
       material.cornerConfiguration = .capsule(maximumRadius: radius)
-    } else {
+      glassCorners = true
+    }
+#endif
+    if !glassCorners {
       configuredGlassRadius = nil
       // UIBlurEffect does not use the glass corner configuration. Clip this
       // effect view itself (never its platform-view ancestor) to the shape.
