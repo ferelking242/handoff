@@ -26,7 +26,7 @@ jobs:
           cache: true
 
       - name: Flutter pub get
-        run: flutter pub get --enforce-lockfile
+        run: flutter pub get
 
       - name: Flutter pub get (markstream)
         working-directory: dependencies/markstream
