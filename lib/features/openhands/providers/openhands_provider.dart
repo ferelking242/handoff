@@ -226,6 +226,12 @@ class OpenHandsProvider extends ChangeNotifier {
     }
 
     _api.token = token;
+    final cached = await _store.readCachedConversations();
+    if (cached.isNotEmpty) {
+      _conversations = cached;
+      _authStatus = OpenHandsAuthStatus.signedIn;
+      notifyListeners();
+    }
     try {
       _user = await _api.me();
       _authStatus = OpenHandsAuthStatus.signedIn;
@@ -529,6 +535,7 @@ class OpenHandsProvider extends ChangeNotifier {
       final page = await _api.searchConversations(limit: 50);
       _conversations = page.items;
       _nextPageId = page.nextPageId;
+      unawaited(_store.writeCachedConversations(page.items));
       unawaited(syncAllHistories(silent: true));
     } catch (error) {
       if (_isAuthError(error)) {
@@ -554,6 +561,7 @@ class OpenHandsProvider extends ChangeNotifier {
       final page = await _api.searchConversations(limit: 50, pageId: pageId);
       _conversations = [..._conversations, ...page.items];
       _nextPageId = page.nextPageId;
+      unawaited(_store.writeCachedConversations(_conversations));
     } catch (error) {
       if (_isAuthError(error)) {
         await _expireSession();

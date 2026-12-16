@@ -385,6 +385,9 @@ Future<void> main(List<String> arguments) async {
           PaintingBinding.instance.imageCache.maximumSizeBytes =
               48 << 20; // ~48MB
         } catch (_) {}
+        // A widget that throws must not paint Flutter's stock red screen: it is
+        // unreadable in the dark theme and hides the message on a phone.
+        ErrorWidget.builder = (details) => _HandoffErrorCard(details: details);
         // Desktop (Windows) window setup: hide native title bar for custom Flutter bar
         if (defaultTargetPlatform != TargetPlatform.linux) {
           await _initDesktopWindow();
@@ -1410,3 +1413,36 @@ Widget _selectHome() {
 }
 
 // Overrides logic is implemented within SettingsProvider now.
+
+/// Replaces Flutter's red error screen with a neutral card that stays readable
+/// in the dark theme and keeps the message on screen long enough to copy it.
+class _HandoffErrorCard extends StatelessWidget {
+  const _HandoffErrorCard({required this.details});
+
+  final FlutterErrorDetails details;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = details.exceptionAsString();
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: ColoredBox(
+        color: const Color(0xFF141416),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: SingleChildScrollView(
+            child: Text(
+              message.length > 600 ? '${message.substring(0, 600)}…' : message,
+              style: const TextStyle(
+                color: Color(0xFFE8E8EA),
+                fontSize: 12,
+                height: 1.4,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

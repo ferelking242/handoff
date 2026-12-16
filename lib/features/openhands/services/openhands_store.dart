@@ -22,6 +22,8 @@ class OpenHandsStore {
   static const String guardKeyKey = 'handoff.guard.key';
   static const String foldersKey = 'handoff.openhands.folders';
   static const String archivedKey = 'handoff.openhands.archived';
+  static const String conversationsCacheKey =
+      'handoff.openhands.conversations_cache';
   static const String collapsedFoldersKey =
       'handoff.openhands.collapsed_folders';
   static const String noFolderExpandedKey =
@@ -168,5 +170,36 @@ class OpenHandsStore {
   Future<void> writeArchivedIds(Set<String> ids) async {
     final prefs = await _preferences;
     await prefs.setStringList(archivedKey, ids.toList(growable: false));
+  }
+
+  /// Last conversation list seen from the API. It lets the home surface paint
+  /// real rows on launch instead of a spinner while `/me` and the search call
+  /// are still in flight.
+  Future<List<OpenHandsConversation>> readCachedConversations() async {
+    final prefs = await _preferences;
+    final raw = prefs.getString(conversationsCacheKey);
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<Map>()
+          .map((e) => OpenHandsConversation.fromJson(e.cast<String, dynamic>()))
+          .where((conversation) => conversation.id.isNotEmpty)
+          .toList(growable: false);
+    } catch (error) {
+      debugPrint('OpenHandsStore: conversation cache read failed: $error');
+      return const [];
+    }
+  }
+
+  Future<void> writeCachedConversations(
+    List<OpenHandsConversation> conversations,
+  ) async {
+    final prefs = await _preferences;
+    await prefs.setString(
+      conversationsCacheKey,
+      jsonEncode(conversations.map((c) => c.toJson()).toList()),
+    );
   }
 }

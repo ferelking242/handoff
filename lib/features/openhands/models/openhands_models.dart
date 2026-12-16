@@ -145,6 +145,25 @@ class OpenHandsConversation {
     );
   }
 
+  /// Mirrors [fromJson] for the on-disk list cache. The session key is a
+  /// credential, so it is deliberately left out.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'llm_model': llmModel,
+        'selected_repository': repository,
+        'selected_branch': branch,
+        'sandbox_status': sandboxStatus,
+        'execution_status': executionStatus,
+        'conversation_url': conversationUrl,
+        'sandbox_id': sandboxId,
+        'conversation_ui_url': uiUrl,
+        'created_at': createdAt?.toIso8601String(),
+        'updated_at': updatedAt?.toIso8601String(),
+        if (accumulatedCost != null)
+          'metrics': {'accumulated_cost': accumulatedCost},
+      };
+
   factory OpenHandsConversation.fromJson(Map<String, dynamic> json) {
     final metrics = json['metrics'];
     double? cost;
